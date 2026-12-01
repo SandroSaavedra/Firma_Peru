@@ -227,7 +227,8 @@ def _resumen_opts(opts) -> str:
         posicion = f"({opts.posicion.x:.3f}, {opts.posicion.y:.3f})" if opts.posicion else "predeterminada"
         return (
             f"tipo={opts.tipo}, paginas={opts.paginas}, pagina_firma={opts.pagina_firma}, "
-            f"posición={posicion}, posiciones por página={len(opts.posiciones_paginas or {})}"
+            f"posición={posicion}, posiciones por página={len(opts.posiciones_paginas or {})}, "
+            f"motivos por página={len(opts.motivos_paginas or {})}"
         )
     except Exception:  # noqa: BLE001
         return "opciones ilegibles"
@@ -517,6 +518,31 @@ def posiciones_por_pagina(valor, total_paginas: int | None = None) -> dict[int, 
             continue
         if all(math.isfinite(v) and 0 <= v <= 1 for v in (x, y)):
             resultado[indice] = PosicionRelativa(x=x, y=y)
+    return resultado
+
+
+def motivos_por_pagina(valor, tipo: str, total_paginas: int | None = None) -> dict[int, str]:
+    """
+    Motivos propios por página que envía la interfaz («Firma real en cada
+    página»): {"índice": "motivo"}, índice desde 0 (en JSON las claves son
+    texto). Como el del panel, cada motivo debe ser de la lista cerrada del tipo
+    (`motivo_permitido`). Se descartan las entradas mal formadas, con otro
+    motivo o de páginas que el documento no tiene: esas páginas usan el motivo
+    del documento.
+    """
+    if not isinstance(valor, dict):
+        return {}
+    resultado = {}
+    for clave, motivo in valor.items():
+        try:
+            indice = int(str(clave))
+        except ValueError:
+            continue
+        if indice < 0 or (total_paginas is not None and indice >= total_paginas):
+            continue
+        permitido = motivo_permitido(tipo, motivo)
+        if permitido:
+            resultado[indice] = permitido
     return resultado
 
 
@@ -1138,6 +1164,7 @@ class Api:
                 f"tipo={o.get('tipo') or 'el de la configuración'}, paginas={o.get('paginas', 'todas')}, "
                 f"pagina_firma={o.get('pagina_firma', -1)}, caja={'sí' if o.get('caja') else 'no'}, "
                 f"posiciones por página={len(o.get('posiciones_paginas') or {})}, "
+                f"motivos por página={len(o.get('motivos_paginas') or {})}, "
                 f"destino indicado={'sí' if o.get('destino') else 'no'}"
             )
         except Exception:  # noqa: BLE001
@@ -1155,6 +1182,7 @@ class Api:
                 int(opciones.get("pagina_firma", -1)),
                 opciones.get("posiciones_paginas"),
                 item["paginas"] if item else None,
+                opciones.get("motivos_paginas"),
             )
             destino = opciones.get("destino")
             salida = Path(destino) if destino else ruta_salida_predeterminada(entrada, opts.tipo)
@@ -1242,6 +1270,7 @@ class Api:
         pagina_firma: int,
         posiciones_paginas=None,
         total_paginas: int | None = None,
+        motivos_paginas=None,
     ) -> OpcionesFirma:
         """
         Opciones comunes de la interfaz (tipo, motivo, lugar, páginas) más la
@@ -1251,12 +1280,20 @@ class Api:
         El logo de «Firma» es siempre el inicial (`preparar_logo`).
         `posiciones_paginas` son las posiciones propias de algunas páginas
         ({"índice": {x, y}}, índice desde 0; ver `posiciones_por_pagina`).
+        `motivos_paginas` son los motivos propios de algunas páginas
+        ({"índice": "motivo"}; ver `motivos_por_pagina`). Solo valen con
+        «cada_pagina» (una firma por página); con las otras opciones hay una sola
+        firma y se ignoran.
         """
         tipo = opciones.get("tipo") or leer_config()["tipo"]
+        paginas = opciones.get("paginas", "todas")
         return OpcionesFirma(
             posicion=PosicionRelativa(x=float(caja["x"]), y=float(caja["y"])) if caja else None,
             posiciones_paginas=posiciones_por_pagina(posiciones_paginas, total_paginas),
-            paginas=opciones.get("paginas", "todas"),
+            motivos_paginas=(
+                motivos_por_pagina(motivos_paginas, tipo, total_paginas) if paginas == "cada_pagina" else {}
+            ),
+            paginas=paginas,
             pagina_firma=pagina_firma,
             tipo=tipo,
             texto_sello=opciones.get("texto_sello") or None,
@@ -1276,8 +1313,9 @@ class Api:
 
         `opciones`: las comunes (tipo, motivo, lugar, paginas, caja), `en_carpeta`
         (guardar todo en una carpeta) y `ajustes` ({id: {caja, pagina_firma,
-        posiciones_paginas}}) para los documentos con posición, página del campo
-        o posiciones por página propias. Con `paginas="cada_pagina"` puede
+        posiciones_paginas, motivos_paginas}}) para los documentos con posición,
+        página del campo, posiciones o motivos por página propios (los motivos
+        solo con «cada_pagina»). Con `paginas="cada_pagina"` puede
         venir `pin`: se pide una sola vez para todos los documentos (ver `firmar`).
         """
         pin = tomar_pin(opciones)
@@ -1407,6 +1445,7 @@ class Api:
             pagina_firma,
             ajuste.get("posiciones_paginas"),
             item["paginas"],
+            ajuste.get("motivos_paginas"),
         )
         if carpeta is not None and (en_carpeta or not item["ruta"]):
             salida = ruta_salida_predeterminada(carpeta / nombre_seguro(item["nombre"]), opts.tipo)

@@ -61,6 +61,30 @@ def _campos_por_pagina(reader):
     return paginas
 
 
+def texto_del_sello(ruta, indice) -> str:
+    """
+    Texto visible en la página `indice` (con el sello de su firma), sin espacios
+    ni saltos: pdfium aplana las anotaciones en el contenido y lo extrae con el
+    /ToUnicode de la fuente incrustada.
+    """
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as pdfium_c
+
+    pdf = pdfium.PdfDocument(str(ruta))
+    try:
+        pagina = pdf[indice]
+        assert pdfium_c.FPDFPage_Flatten(pagina.raw, pdfium_c.FLAT_NORMALDISPLAY) == pdfium_c.FLATTEN_SUCCESS
+        pagina.close()
+        texto = pdf[indice].get_textpage().get_text_bounded()
+    finally:
+        pdf.close()
+    return "".join(texto.split())
+
+
+def sin_espacios(texto: str) -> str:
+    return "".join(texto.split())
+
+
 def test_cada_pagina_es_un_modo_valido():
     assert "cada_pagina" in firma_pdf.PAGINAS_VALIDAS
 
@@ -100,6 +124,55 @@ def test_cada_pagina_pone_una_firma_real_en_cada_pagina(tmp_path, pdf_multipagin
         assert "/N" in campo["/AP"]  # sello visible propio
         # sin los /Stamp + /Link del modo «todas»
         assert not _anotaciones(reader, indice, "/Stamp") and not _anotaciones(reader, indice, "/Link")
+
+
+def test_motivo_propio_de_una_pagina_va_en_su_sello_y_en_su_reason(tmp_path, pdf_multipagina, firmante, material_prueba):
+    from PIL import Image
+
+    logo = tmp_path / "logo.png"
+    Image.new("RGB", (300, 200), (200, 30, 30)).save(logo)
+    salida = tmp_path / "salida.pdf"
+    propio = "En señal de conformidad"
+    resultado = firmar_pdf(
+        pdf_multipagina,
+        salida,
+        firmante,
+        "PRUEBA",
+        OpcionesFirma(paginas="cada_pagina", motivo="Revisado", motivos_paginas={1: propio}, logo=str(logo)),
+    )
+
+    reader = _leer(salida)
+    firmas = reader.embedded_signatures
+    assert [f.field_name for f in firmas] == resultado.campos  # una firma por página, en orden
+    esperados = ["Revisado", propio, "Revisado"]
+    assert [f.sig_object["/Reason"] for f in firmas] == esperados
+    for indice, motivo in enumerate(esperados):
+        assert sin_espacios(f"Motivo: {motivo}") in texto_del_sello(salida, indice), indice
+    assert sin_espacios(propio) not in texto_del_sello(salida, 0)
+    # El logo sigue incrustado una sola vez, aunque una página tenga otro texto.
+    imagenes = set()
+    for firma in firmas:
+        recursos = firma.sig_field["/AP"]["/N"]["/Resources"]["/XObject"]
+        imagenes.update(recursos.raw_get(nombre).reference for nombre in recursos)
+    assert len(imagenes) == 1
+    _validas_con_app(salida, material_prueba)
+
+
+def test_paginas_sin_motivo_propio_usan_el_predeterminado(tmp_path, pdf_multipagina, firmante):
+    salida = tmp_path / "salida.pdf"
+    firmar_pdf(
+        pdf_multipagina,
+        salida,
+        firmante,
+        "PRUEBA",
+        OpcionesFirma(paginas="cada_pagina", motivos_paginas={2: "  En señal de conformidad  "}),
+    )
+    predeterminado = firma_pdf.MOTIVOS_PREDETERMINADOS["firma"]
+    assert [f.sig_object["/Reason"] for f in _leer(salida).embedded_signatures] == [
+        predeterminado,
+        predeterminado,
+        "En señal de conformidad",
+    ]
 
 
 def test_cada_pagina_avisa_el_avance(tmp_path, pdf_multipagina, firmante):

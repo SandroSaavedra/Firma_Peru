@@ -18,7 +18,7 @@ from pyhanko.pdf_utils.writer import PageObject, PdfFileWriter
 
 from conftest import construir_pdf
 from firma_pdf import ErrorFirma, FirmaCancelada, OpcionesFirma, firmar_pdf
-from test_firma_por_pagina import _campos_por_pagina, _leer, _rect, _validas_con_app
+from test_firma_por_pagina import _campos_por_pagina, _leer, _rect, _validas_con_app, sin_espacios, texto_del_sello
 
 PAGINAS_POR_PARTE_ORIGINAL = getattr(firma_pdf, "PAGINAS_POR_PARTE", None)
 
@@ -137,6 +137,27 @@ def test_posiciones_por_pagina_se_trasladan_a_cada_parte(tmp_path, firmante):
             original = numero * 3 + local
             esperado = firma_pdf.rect_sello(propias.get(original, posicion), _vista(original), "firma")
             assert _rect(campo) == pytest.approx(esperado, abs=0.01), (numero, local)
+
+
+def test_motivos_por_pagina_se_trasladan_a_cada_parte(tmp_path, firmante, material_prueba):
+    entrada = _pdf(tmp_path, 7)
+    propio = "En señal de conformidad"
+    propios = {1: propio, 4: propio, 6: propio}
+    resultado = firmar_pdf(
+        entrada,
+        tmp_path / "s.pdf",
+        firmante,
+        "PRUEBA",
+        OpcionesFirma(paginas="cada_pagina", motivo="Soy el autor del documento", motivos_paginas=propios),
+    )
+    assert len(resultado.partes) == 3
+    for numero, ruta in enumerate(resultado.partes):
+        firmas = _leer(ruta).embedded_signatures  # una por página de la parte, en orden
+        for local, firma in enumerate(firmas):
+            esperado = propios.get(numero * 3 + local, "Soy el autor del documento")
+            assert firma.sig_object["/Reason"] == esperado, (numero, local)
+            assert sin_espacios(f"Motivo: {esperado}") in texto_del_sello(ruta, local), (numero, local)
+        _validas_con_app(ruta, material_prueba)
 
 
 def test_segundo_firmante_en_una_parte_mantiene_validas_todas(tmp_path, firmante, material_prueba):

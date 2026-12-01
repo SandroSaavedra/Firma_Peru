@@ -1,0 +1,53 @@
+# Feature: motivo-por-pagina
+
+## Objective
+In "Firma real en cada página" (`paginas="cada_pagina"`), the signer can give specific pages their own reason ("Motivo"), for example "En señal de conformidad", while the rest of the document keeps the reason chosen in the panel.
+
+## Problem / Why
+The second professional signs the parts produced by the first signer. Most pages need "Soy el autor del documento", but some specific pages need "En señal de conformidad". Today the reason is a single panel value (`ui/app.js` `motivoActual`, `firma_pdf.py` `OpcionesFirma.motivo`) applied to every page, so those pages cannot get the right reason.
+
+In `cada_pagina` each page is its own digital signature, so a per-page reason is real: it changes both the stamp text and the signature `/Reason`, not just the drawing.
+
+## Scope (authorized)
+- Core: `OpcionesFirma.motivos_paginas: dict[int, str] | None` (page index from 0 → reason). Pages without an entry use `motivo`. Validated like `posiciones_paginas`. Applies to `cada_pagina`, including split documents (`_firmar_por_partes` remaps indices to each part).
+- Backend (`app.py`): accept `motivos_paginas` from the UI (single document and batch), log only the count.
+- UI (option 1 chosen by the user, 2026-12-01): in the preview, a "Motivo de esta página" control for the page in view, stored per document and per page like the per-page stamp position. The preview stamp shows that page's reason. The queue marks documents with per-page reasons.
+- User manual: describe the per-page reason in sections 6.1 and 11.
+
+## Constraints
+- Reasons offered in the UI stay the closed list of the type (`MOTIVOS_POR_TIPO`). `firmar_pdf` and the CLI keep accepting any reason.
+- `todas` and `ultima` modes have one signature, so a per-page reason makes no sense there: the core rejects `motivos_paginas` outside `cada_pagina`.
+- Changing the stamp type clears per-page reasons (the closed lists differ).
+- No change to signature validity, the per-page position feature, or batch semantics for the panel reason.
+
+## Tasks
+- [x] T1 Core `motivos_paginas` in `firma_pdf.py` (validation, per-page stamp text and `/Reason`, split documents) + tests. Route: delegated writer (trigger: preparation reading of the signing pipeline + 2 non-trivial files).
+- [x] T2 `app.py` accepts `motivos_paginas` (single and batch) + tests. Route: delegated writer (same worker as T1 when practical; trigger: preparation reading).
+- [ ] T3 UI "Motivo de esta página" in `ui/` + UI tests. Route: delegated writer (trigger: 2+ non-trivial files, preparation reading).
+- [ ] T4 User manual sections 6.1 and 11. Route: inline (passive documentation).
+
+## Acceptance criteria
+- Signing with `cada_pagina` and `motivos_paginas={2: "En señal de conformidad"}`: page 3's signature has that `/Reason` and stamp text; every other page has the panel reason.
+- Same for a split document: the page index of the whole document maps to the right page of its part.
+- `motivos_paginas` with a non-existent page, an empty reason, or outside `cada_pagina` raises `ErrorFirma` with a user-facing message, before signing anything.
+- In the UI, the signer changes the reason of the page in view, sees it on the preview stamp, and the signed PDF matches.
+
+## Checks
+- `python -m pytest -q`
+
+## Delivery
+- Strategy: `ask-on-risk`. Forecast: about 450-600 authored changed lines (core + app + UI + tests + manual). Ask the chain strategy once the running count passes about 400.
+
+## Progress
+- Branch `feat/motivo-por-pagina` created from `main` (`b356c2b`).
+- RDD: off (global). Native review not started.
+- Pre-existing uncommitted change in `docs/Manual_Usuario_Firma_Peru.md` (84+/47-) belongs to the user; it is not part of this feature's commits unless T4 builds on it.
+- T1 + T2 (delegated writer, one work unit; uncommitted, the parent commits):
+  - Approach (core): `OpcionesFirma.motivos_paginas`; `_validar_motivos_paginas` in `_examinar_para_firmar` (int index in range, non-empty stripped string, dict), stored on `_Documento.motivos_paginas`. `firmar_pdf` rejects a non-empty `motivos_paginas` outside `cada_pagina` before anything else. `firmador_pdf(campo, giro, motivo_pagina=None)` builds the `/Reason` and caches one stamp style per (reason, θ), all sharing the same image (one logo XObject). `_firmar_paginas` passes `doc.motivos_paginas.get(indice)`; `_firmar_por_partes` remaps the indices to each part like `posiciones_paginas`.
+  - Approach (app): `motivos_por_pagina(valor, tipo, total)` converts `{"2": "motivo"}` to `{2: "motivo"}`, dropping malformed keys, out-of-range pages and reasons outside the type's closed list (`motivo_permitido`). `_opciones_firma(..., motivos_paginas=)` applies it only with `paginas="cada_pagina"` (ignored otherwise, so stale UI state never blocks a single-signature mode). Single document: top-level `motivos_paginas`; batch: `ajustes[id].motivos_paginas`. `_resumen_opciones` and `_resumen_opts` log only the count.
+  - RED (observed, 20 failed): `test_motivo_propio_de_una_pagina_va_en_su_sello_y_en_su_reason`, `test_paginas_sin_motivo_propio_usan_el_predeterminado`, `test_motivos_por_pagina_se_trasladan_a_cada_parte`, `test_motivos_por_pagina_invalidos_se_rechazan_sin_firmar[motivos0..8]`, `test_motivos_por_pagina_solo_con_cada_pagina[todas,ultima]`, `test_opciones_firma_convierte_los_motivos_por_pagina`, `test_opciones_firma_sin_cada_pagina_no_lleva_motivos_por_pagina[todas,ultima]`, `test_resumen_de_opciones_cuenta_los_motivos_por_pagina`, `test_firmar_un_documento_cada_pagina_con_motivo_propio_de_una_pagina`, `test_lote_cada_pagina_motivos_propios_de_cada_documento`.
+  - GREEN: `python -m pytest -q` → `505 passed in 21.87s`.
+  - Stamp text is checked by flattening the page with pdfium (`FPDFPage_Flatten`) and extracting its text (`texto_del_sello` in `tests/test_firma_por_pagina.py`).
+
+## Next step
+Parent commits T1+T2, then T3 (UI).

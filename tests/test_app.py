@@ -689,6 +689,41 @@ def test_opciones_firma_convierte_las_posiciones_por_pagina():
     assert app.Api._opciones_firma({"tipo": "firma"}, None, -1).posiciones_paginas == {}
 
 
+def test_opciones_firma_convierte_los_motivos_por_pagina():
+    motivos = {
+        "1": "En señal de conformidad",
+        " 2 ": " Soy el autor del documento ",
+        "9": "En señal de conformidad",  # el PDF tiene 5 páginas (0..4)
+        "-1": "En señal de conformidad",
+        "x": "En señal de conformidad",  # índice no numérico
+        "3": "Texto libre",  # fuera de la lista cerrada del tipo
+        "4": None,
+    }
+    opts = app.Api._opciones_firma({"tipo": "firma", "paginas": "cada_pagina"}, None, -1, None, 5, motivos)
+    assert opts.motivos_paginas == {1: "En señal de conformidad", 2: "Soy el autor del documento"}
+    # «Doy V° B°» es el único motivo de visto bueno: el de «Firma» se descarta.
+    opts = app.Api._opciones_firma({"tipo": "visto_bueno", "paginas": "cada_pagina"}, None, -1, None, 5, motivos)
+    assert opts.motivos_paginas == {}
+    for valor in (None, ["En señal de conformidad"], "texto"):
+        assert app.Api._opciones_firma({"tipo": "firma", "paginas": "cada_pagina"}, None, -1, None, 5, valor).motivos_paginas == {}
+
+
+@pytest.mark.parametrize("paginas", ["todas", "ultima"])
+def test_opciones_firma_sin_cada_pagina_no_lleva_motivos_por_pagina(paginas):
+    # Una sola firma: el motivo por página no aplica y no debe impedir firmar.
+    opts = app.Api._opciones_firma({"tipo": "firma", "paginas": paginas}, None, -1, None, 3, {"1": "En señal de conformidad"})
+    assert opts.motivos_paginas == {}
+
+
+def test_resumen_de_opciones_cuenta_los_motivos_por_pagina():
+    resumen = app.Api._resumen_opciones(
+        {"paginas": "cada_pagina", "motivos_paginas": {"1": "En señal de conformidad", "4": "En señal de conformidad"}}
+    )
+    assert "motivos por página=2" in resumen
+    assert "conformidad" not in resumen  # solo la cantidad
+    assert "motivos por página=0" in app.Api._resumen_opciones({})
+
+
 @pytest.mark.parametrize(
     "tipo, motivo, esperado",
     [

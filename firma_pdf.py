@@ -79,7 +79,9 @@ disponible, si no Helvetica estándar):
     derecha. Sin logo, el texto ocupa toda la caja.
   - "visto_bueno": imagen arriba (la del usuario o, si no hay, una marca de
     verificación vectorial propia), opaca, y el texto debajo sin superponerse.
-El motivo se escribe en el sello y también como /Reason de la firma.
+El motivo se escribe en el sello y también como /Reason de la firma. Con
+"cada_pagina", cada página es su propia firma y puede llevar su propio motivo
+(`motivos_paginas`), en su sello y en su /Reason; las demás usan `motivo`.
 """
 from __future__ import annotations
 
@@ -221,6 +223,9 @@ class OpcionesFirma:
     posicion: PosicionRelativa | None = None  # None = posición predeterminada del tipo
     # Posición propia de algunas páginas (índice desde 0); las demás usan `posicion`.
     posiciones_paginas: dict[int, PosicionRelativa] | None = None
+    # Motivo propio de algunas páginas (índice desde 0), solo con "cada_pagina"
+    # (cada página es su propia firma); las demás usan `motivo`.
+    motivos_paginas: dict[int, str] | None = None
     paginas: str = "todas"  # "todas" | "ultima" | "cada_pagina"
     pagina_firma: int = -1  # página con el campo de firma real (negativo = desde el final)
     tipo: TipoSello = "firma"
@@ -375,6 +380,22 @@ def _validar_posiciones_paginas(posiciones, total: int) -> dict[int, PosicionRel
         ):
             raise ErrorFirma(f"La posición del sello en la página {indice + 1} está fuera de la página.")
         resultado[indice] = posicion
+    return resultado
+
+
+def _validar_motivos_paginas(motivos, total: int) -> dict[int, str]:
+    """Comprueba los motivos propios por página: índices del documento y texto no vacío (sin espacios a los lados)."""
+    if not motivos:
+        return {}
+    if not isinstance(motivos, dict):
+        raise ErrorFirma("Los motivos por página no son válidos.")
+    resultado = {}
+    for indice, motivo in motivos.items():
+        if isinstance(indice, bool) or not isinstance(indice, int) or not 0 <= indice < total:
+            raise ErrorFirma(f"El motivo indica una página que no existe ({indice!r}; el PDF tiene {total}).")
+        if not isinstance(motivo, str) or not motivo.strip():
+            raise ErrorFirma(f"El motivo de la página {indice + 1} está vacío.")
+        resultado[indice] = motivo.strip()
     return resultado
 
 
@@ -1073,10 +1094,12 @@ class _Documento:
     firmas_previas: int
     # "contenido" o "solo_campo" (documento certificado con DocMDP 2 o 3; ver ResultadoFirma).
     modo: str
+    # Motivo propio de algunas páginas (solo "cada_pagina"); las demás, el del documento.
+    motivos_paginas: dict[int, str] = field(default_factory=dict)
 
 
 def _examinar_para_firmar(writer, opciones: OpcionesFirma) -> _Documento:
-    """Comprueba páginas, posiciones y certificación (DocMDP 1 se rechaza) antes de firmar."""
+    """Comprueba páginas, posiciones, motivos y certificación (DocMDP 1 se rechaza) antes de firmar."""
     total = _total_paginas(writer)
     if total < 1:
         raise ErrorFirma("El PDF no tiene páginas.")
@@ -1084,6 +1107,7 @@ def _examinar_para_firmar(writer, opciones: OpcionesFirma) -> _Documento:
     if not 0 <= pagina_firma < total:
         raise ErrorFirma(f"La página de firma {pagina_firma + 1} no existe (el PDF tiene {total}).")
     posiciones_paginas = _validar_posiciones_paginas(opciones.posiciones_paginas, total)
+    motivos_paginas = _validar_motivos_paginas(opciones.motivos_paginas, total)
     firmas_previas = len(writer.prev.embedded_signatures)
     nivel_docmdp = _nivel_docmdp(writer.prev)
     if nivel_docmdp == fields.MDPPerm.NO_CHANGES.value:
@@ -1095,7 +1119,7 @@ def _examinar_para_firmar(writer, opciones: OpcionesFirma) -> _Documento:
     # documento certificado (DocMDP 2 o 3) solo recibe campos de firma
     # (sin anotaciones /Stamp ni /Link).
     modo = "solo_campo" if nivel_docmdp is not None else "contenido"
-    return _Documento(total, pagina_firma, posiciones_paginas, firmas_previas, modo)
+    return _Documento(total, pagina_firma, posiciones_paginas, firmas_previas, modo, motivos_paginas)
 
 
 def _escribir_atomico(salida, datos):
@@ -1228,6 +1252,9 @@ def firmar_pdf(
     opciones = opciones or OpcionesFirma()
     if opciones.paginas not in PAGINAS_VALIDAS:
         raise ErrorFirma(f"Opción de páginas desconocida: {opciones.paginas!r}.")
+    if opciones.motivos_paginas and opciones.paginas != "cada_pagina":
+        # "todas" y "ultima" son UNA sola firma: su /Reason es uno para todo el documento.
+        raise ErrorFirma("El motivo por página solo se puede usar con «Firma real en cada página».")
     if _misma_ruta(entrada, salida):
         raise ErrorFirma("El archivo de salida debe ser distinto del original.")
 
@@ -1239,8 +1266,6 @@ def firmar_pdf(
     plantilla = opciones.texto_sello or PLANTILLAS_SELLO[tipo]
     parametros = {"firmante": firmante, "motivo": motivo, "lugar": lugar}
     _validar_plantilla(plantilla, parametros)
-    # %(ts)s queda pendiente: pyHanko escribe la hora de la firma en el campo.
-    texto = plantilla % {**parametros, "ts": "%(ts)s"}
     imagen = None
     if tipo == "firma" and opciones.logo:
         imagen = _cargar_imagen(opciones.logo, "logo")
@@ -1249,21 +1274,32 @@ def firmar_pdf(
         imagen = _cargar_imagen(opciones.imagen_vb, "visto bueno", fondo_transparente=True)
     fecha = fecha_sello(tipo, datetime.now().astimezone())
     posicion = opciones.posicion or posicion_predeterminada(tipo)
-    estilo = estilo_sello(tipo, *TAMANOS_SELLO[tipo], texto, fecha, imagen)
-    # One style per layout frame rotation θ (the same text, date and image).
-    estilos = {0: estilo}
+    # One style per (reason, layout frame rotation θ): the same date and image
+    # (one logo XObject for every signature); only a per-page reason changes the text.
+    estilos: dict[tuple[str, int], EstiloSello] = {}
 
-    def firmador_pdf(campo: str, giro: int = 0) -> signers.PdfSigner:
+    def estilo_de(motivo_firma: str, giro: int) -> EstiloSello:
+        if (motivo_firma, 0) not in estilos:
+            # %(ts)s queda pendiente: pyHanko escribe la hora de la firma en el campo.
+            texto = plantilla % {**parametros, "motivo": motivo_firma, "ts": "%(ts)s"}
+            estilos[(motivo_firma, 0)] = estilo_sello(tipo, *TAMANOS_SELLO[tipo], texto, fecha, imagen)
+        if (motivo_firma, giro) not in estilos:
+            estilos[(motivo_firma, giro)] = replace(estilos[(motivo_firma, 0)], giro=giro)
+        return estilos[(motivo_firma, giro)]
+
+    estilo_de(motivo, 0)
+
+    def firmador_pdf(campo: str, giro: int = 0, motivo_pagina: str | None = None) -> signers.PdfSigner:
+        # `motivo_pagina`: el motivo propio de la página ("cada_pagina"), en su sello y en su /Reason.
+        motivo_firma = motivo_pagina or motivo
         meta = signers.PdfSignatureMetadata(
             field_name=campo,
             md_algorithm="sha256",
             subfilter=fields.SigSeedSubFilter.PADES,
-            reason=motivo,
+            reason=motivo_firma,
             location=lugar or None,
         )
-        if giro not in estilos:
-            estilos[giro] = replace(estilo, giro=giro)
-        return signers.PdfSigner(meta, signer=signer, stamp_style=estilos[giro])
+        return signers.PdfSigner(meta, signer=signer, stamp_style=estilo_de(motivo_firma, giro))
 
     if opciones.paginas == "cada_pagina":
         return _firmar_cada_pagina(entrada, salida, opciones, posicion, firmador_pdf, progreso)
@@ -1325,6 +1361,8 @@ def _firmar_paginas(flujo, writer, doc, opciones, posicion, firmador_pdf, al_fir
     su propia revisión incremental. Las revisiones se encadenan sobre el mismo
     BytesIO (`in_place`); para la página siguiente solo se vuelven a leer las
     tablas de referencias. Llama a `al_firmar(hechas)` después de cada página.
+    Una página con motivo propio (`doc.motivos_paginas`) lo lleva en su sello y
+    en su /Reason; las demás, el del documento.
     """
     existentes = {nombre for nombre, _, _ in fields.enumerate_sig_fields(writer)}
     campos: list[str] = []
@@ -1337,7 +1375,7 @@ def _firmar_paginas(flujo, writer, doc, opciones, posicion, firmador_pdf, al_fir
         # frame fractions: the stamp follows the page's displayed orientation.
         caja, giro = _sello_de_pagina(writer, indice, doc.posiciones_paginas.get(indice, posicion), opciones.tipo)
         fields.append_signature_field(writer, fields.SigFieldSpec(sig_field_name=campo, on_page=indice, box=caja))
-        firmador_pdf(campo, giro).sign_pdf(writer, in_place=True)
+        firmador_pdf(campo, giro, doc.motivos_paginas.get(indice)).sign_pdf(writer, in_place=True)
         campos.append(campo)
         al_firmar(indice + 1)
     return campos
@@ -1392,8 +1430,8 @@ def _firmar_por_partes(original: bytes, salida, opciones, doc, posicion, firmado
     memoria justo antes de firmarla y se guarda en una carpeta temporal junto
     al destino; al terminar, la carpeta se renombra (`nombres_de_partes`). Si
     se cancela o algo falla, la carpeta temporal se borra y no queda nada.
-    Las posiciones propias de cada página (índices del documento) pasan a la
-    página correspondiente de su parte.
+    Las posiciones y los motivos propios de cada página (índices del
+    documento) pasan a la página correspondiente de su parte.
     """
     salida = Path(salida)
     rangos = rangos_de_partes(doc.total)
@@ -1427,6 +1465,9 @@ def _firmar_por_partes(original: bytes, salida, opciones, doc, posicion, firmado
                 pagina_firma=-1,
                 posiciones_paginas={
                     indice - inicio: p for indice, p in doc.posiciones_paginas.items() if inicio <= indice < fin
+                },
+                motivos_paginas={
+                    indice - inicio: m for indice, m in doc.motivos_paginas.items() if inicio <= indice < fin
                 },
             )
             writer = _abrir_para_firmar(flujo)

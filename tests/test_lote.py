@@ -595,6 +595,36 @@ def test_lote_cada_pagina_pin_incorrecto_no_reintenta(api, cng, tmp_path, codigo
     assert not (tmp_path / "uno_firmado.pdf").exists()
 
 
+def _motivos(ruta) -> list[str]:
+    """/Reason de cada firma, en orden (con «cada_pagina», una por página)."""
+    with open(ruta, "rb") as f:
+        return [s.sig_object["/Reason"] for s in PdfFileReader(f, strict=False).embedded_signatures]
+
+
+AUTOR, CONFORMIDAD = "Soy el autor del documento", "En señal de conformidad"
+
+
+def test_firmar_un_documento_cada_pagina_con_motivo_propio_de_una_pagina(api, cng, tmp_path):
+    (ruta,) = _pdfs(tmp_path, "uno.pdf", paginas=3)
+    api.abrir_ruta(str(ruta))
+    r = api.firmar(
+        {"caja": CAJA, "paginas": "cada_pagina", "pin": PIN, "motivo": AUTOR, "motivos_paginas": {"2": CONFORMIDAD}}
+    )
+    assert r["ok"], r
+    assert _motivos(r["salida"]) == [AUTOR, AUTOR, CONFORMIDAD]
+
+
+def test_lote_cada_pagina_motivos_propios_de_cada_documento(api, cng, tmp_path):
+    rutas = _pdfs(tmp_path, "uno.pdf", "dos.pdf", paginas=3)
+    cola = api.agregar_rutas([str(r) for r in rutas])["cola"]
+    ajustes = {cola[1]["id"]: {"motivos_paginas": {"0": CONFORMIDAD, "7": CONFORMIDAD}}}
+    r = api.firmar_lote({"caja": CAJA, "paginas": "cada_pagina", "pin": PIN, "motivo": AUTOR, "ajustes": ajustes})
+    assert r["ok"] and len(r["firmados"]) == 2, r
+    salidas = [f["salida"] for f in r["firmados"]]
+    assert _motivos(salidas[0]) == [AUTOR] * 3  # solo ese documento lleva el motivo propio
+    assert _motivos(salidas[1]) == [CONFORMIDAD, AUTOR, AUTOR]
+
+
 def test_lote_sin_cada_pagina_ignora_el_pin(api, cng, tmp_path):
     rutas = _pdfs(tmp_path, "uno.pdf", "dos.pdf")
     api.agregar_rutas([str(r) for r in rutas])

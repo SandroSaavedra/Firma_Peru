@@ -536,3 +536,46 @@ def test_posiciones_por_pagina_invalidas_se_rechazan(tmp_path, pdf_multipagina, 
     with pytest.raises(ErrorFirma):
         firmar_pdf(pdf_multipagina, salida, firmante, "PRUEBA", OpcionesFirma(posiciones_paginas=posiciones))
     assert not salida.exists()
+
+
+@pytest.mark.parametrize(
+    "motivos",
+    [
+        {3: "En señal de conformidad"},  # página inexistente (el PDF tiene 3)
+        {-1: "En señal de conformidad"},
+        {"0": "En señal de conformidad"},  # índice que no es entero
+        {True: "En señal de conformidad"},
+        {0: ""},  # motivo vacío
+        {0: "   "},
+        {0: None},
+        {0: 5},
+        ["En señal de conformidad"],  # no es un diccionario
+    ],
+)
+def test_motivos_por_pagina_invalidos_se_rechazan_sin_firmar(tmp_path, pdf_multipagina, firmante, motivos, monkeypatch):
+    salida = tmp_path / "s.pdf"
+    firmas = []
+    original = type(firmante)._firmar_resumen
+    monkeypatch.setattr(type(firmante), "_firmar_resumen", lambda s, *a: firmas.append(1) or original(s, *a))
+    with pytest.raises(ErrorFirma):
+        firmar_pdf(
+            pdf_multipagina, salida, firmante, "PRUEBA", OpcionesFirma(paginas="cada_pagina", motivos_paginas=motivos)
+        )
+    assert not salida.exists() and firmas == []
+
+
+@pytest.mark.parametrize("paginas", ["todas", "ultima"])
+def test_motivos_por_pagina_solo_con_cada_pagina(tmp_path, pdf_multipagina, firmante, paginas, monkeypatch):
+    salida = tmp_path / "s.pdf"
+    firmas = []
+    original = type(firmante)._firmar_resumen
+    monkeypatch.setattr(type(firmante), "_firmar_resumen", lambda s, *a: firmas.append(1) or original(s, *a))
+    opciones = OpcionesFirma(paginas=paginas, motivos_paginas={1: "En señal de conformidad"})
+    with pytest.raises(ErrorFirma, match="cada página"):
+        firmar_pdf(pdf_multipagina, salida, firmante, "PRUEBA", opciones)
+    assert not salida.exists() and firmas == []
+    # Sin motivos propios (vacío o None) esas opciones siguen firmando como siempre.
+    for vacio in ({}, None):
+        firmar_pdf(pdf_multipagina, salida, firmante, "PRUEBA", OpcionesFirma(paginas=paginas, motivos_paginas=vacio))
+        assert salida.exists()
+        salida.unlink()
