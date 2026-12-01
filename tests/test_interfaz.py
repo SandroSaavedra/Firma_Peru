@@ -31,6 +31,17 @@ def test_cada_id_usado_en_app_js_existe_en_index_html():
     assert usados and usados <= _ids_html(), usados - _ids_html()
 
 
+def test_el_tema_claro_es_el_predeterminado_sin_seguir_al_sistema():
+    # La página arranca en claro (sin parpadeo oscuro) y solo una elección
+    # guardada de «oscuro» la cambia; el tema de Windows ya no decide.
+    assert re.search(r'<html[^>]*\bdata-theme="light"', _html())
+    js = _js()
+    inicio = js.index("function iniciarTema()")
+    cuerpo = js[inicio : js.index("\n}\n", inicio)]
+    assert 'guardado === "dark" ? "dark" : "light"' in cuerpo
+    assert "prefers-color-scheme" not in cuerpo
+
+
 def test_el_logo_se_muestra_pero_no_se_puede_cambiar():
     ids = _ids_html()
     assert {"campo-logo", "logo-vista", "logo-img", "logo-vacio", "sello-logo"} <= ids

@@ -294,11 +294,11 @@ function actualizarBotonTema() {
   el.btnTema.setAttribute("aria-label", oscuro ? "Cambiar a tema claro" : "Cambiar a tema oscuro");
 }
 
+// Tema claro por defecto; solo una elección guardada de «oscuro» lo cambia (el tema del sistema ya no decide).
 function iniciarTema() {
   const guardado = leerPreferencia("tema", null);
-  if (guardado === "light" || guardado === "dark") document.documentElement.dataset.theme = guardado;
+  document.documentElement.dataset.theme = guardado === "dark" ? "dark" : "light";
   actualizarBotonTema();
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", actualizarBotonTema);
   el.btnTema.addEventListener("click", () => {
     const nuevo = temaActual() === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = nuevo;
