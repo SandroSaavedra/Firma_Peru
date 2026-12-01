@@ -50,16 +50,11 @@
         <span class="doc-nombre" id="doc-nombre"></span>
         <span class="doc-meta" id="doc-meta"></span>
       </div>
-      <button class="chip chip-firmas" id="chip-firmas" type="button" hidden
-              title="Ver las firmas que ya tiene este documento"></button>
+      <span class="chip chip-firmas" id="chip-firmas" hidden
+            title="Firmas digitales que ya tiene este documento"></span>
       <button class="btn-icono doc-cerrar" id="btn-cerrar-doc" type="button"
               aria-label="Cerrar documento" title="Cerrar documento (Ctrl+W)"><svg class="ic"><use href="#i-cerrar"/></svg></button>
     </div>
-
-    <nav class="pestanas" role="tablist" aria-label="Secciones">
-      <button role="tab" id="tab-firmar" aria-controls="vista-firmar" aria-selected="true" type="button" title="Firmar (Ctrl+1)">Firmar</button>
-      <button role="tab" id="tab-validar" aria-controls="vista-validar" aria-selected="false" type="button" tabindex="-1" title="Validar firmas (Ctrl+2)">Validar firmas</button>
-    </nav>
 
     <div class="acciones">
       <button class="btn btn-secundario" id="btn-abrir" type="button" title="Agregar uno o varios PDF (Ctrl+O)">
@@ -76,7 +71,7 @@
 
   <main class="principal">
     <!-- ============ Vista: Firmar ============ -->
-    <section class="vista-firmar" id="vista-firmar" role="tabpanel" aria-labelledby="tab-firmar">
+    <section class="vista-firmar" id="vista-firmar">
       <aside class="miniaturas" aria-label="Documentos y páginas">
         <section class="cola" id="cola" aria-labelledby="cola-titulo" hidden>
           <div class="cola-cabecera">
@@ -267,33 +262,6 @@
             title="Abre la carpeta con firmador.log. Envíe ese archivo al reportar un problema.">Abrir registro de diagnóstico</button>
         </div>
       </aside>
-    </section>
-
-    <!-- ============ Vista: Validar ============ -->
-    <section class="vista-validar" id="vista-validar" role="tabpanel" aria-labelledby="tab-validar" hidden>
-      <div class="validar-contenido">
-        <header class="validar-cabecera">
-          <div>
-            <h2>Validar firmas</h2>
-            <p class="validar-sub" id="validar-sub">Revise quién firmó un PDF y si fue modificado después.</p>
-          </div>
-          <div class="validar-acciones">
-            <button class="btn btn-secundario" id="btn-validar-abierto" type="button" disabled>
-              <svg class="ic"><use href="#i-escudo"/></svg><span>Validar el PDF abierto</span>
-            </button>
-            <button class="btn btn-secundario" id="btn-validar-otro" type="button">
-              <svg class="ic"><use href="#i-abrir"/></svg><span>Elegir otro PDF…</span>
-            </button>
-          </div>
-        </header>
-        <div class="resultados" id="resultados" aria-live="polite">
-          <div class="validar-vacio">
-            <svg class="ic"><use href="#i-escudo"/></svg>
-            <p>Elija un PDF para revisar sus firmas.</p>
-          </div>
-        </div>
-        <p class="ayuda validar-nota">La confianza se comprueba con los certificados raíz instalados en Windows. Sin conexión a internet no se puede consultar la revocación del certificado; en ese caso no se marca la firma como inválida por ese motivo.</p>
-      </div>
     </section>
   </main>
 

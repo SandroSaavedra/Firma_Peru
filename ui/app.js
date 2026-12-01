@@ -70,8 +70,6 @@ const el = {
   dialogoProgreso: $("dialogo-progreso"), dialogoProgresoValor: $("dialogo-progreso-valor"),
   dialogoNota: $("dialogo-nota"), dialogoLista: $("dialogo-lista"),
   dialogoPin: $("dialogo-pin"), inpPin: $("inp-pin"), txtPaginasAyuda: $("txt-paginas-ayuda"), txtAyudaPin: $("txt-ayuda-pin"),
-  tabFirmar: $("tab-firmar"), tabValidar: $("tab-validar"),
-  vistaFirmar: $("vista-firmar"), vistaValidar: $("vista-validar"),
   btnAbrir: $("btn-abrir"), btnAbrirVacio: $("btn-abrir-vacio"), btnTema: $("btn-tema"), btnInfo: $("btn-info"),
   miniaturas: $("lista-miniaturas"),
   scroll: $("lienzo-scroll"), vacio: $("vacio"), vacioTexto: $("vacio-texto"), hoja: $("hoja"), lienzo: $("lienzo"),
@@ -90,8 +88,6 @@ const el = {
   selMotivo: $("sel-motivo"), txtLugar: $("txt-lugar"),
   chkGuardarComo: $("chk-guardar-como"), txtDestino: $("txt-destino"),
   btnFirmar: $("btn-firmar"), btnAbrirRegistro: $("btn-abrir-registro"),
-  btnValidarAbierto: $("btn-validar-abierto"), btnValidarOtro: $("btn-validar-otro"),
-  resultados: $("resultados"), validarSub: $("validar-sub"),
   dialogoFondo: $("dialogo"), dialogo: document.querySelector(".dialogo"), dialogoTitulo: $("dialogo-titulo"),
   dialogoTexto: $("dialogo-texto"), dialogoRuta: $("dialogo-ruta"), dialogoAcciones: $("dialogo-acciones"),
   avisos: $("avisos"),
@@ -310,23 +306,6 @@ function iniciarTema() {
   });
 }
 
-// ---------------------------------------------------------------- vistas
-
-function mostrarVista(vista) {
-  const firmar = vista === "firmar";
-  el.tabFirmar.setAttribute("aria-selected", String(firmar));
-  el.tabValidar.setAttribute("aria-selected", String(!firmar));
-  el.tabFirmar.tabIndex = firmar ? 0 : -1;
-  el.tabValidar.tabIndex = firmar ? -1 : 0;
-  el.vistaFirmar.hidden = !firmar;
-  el.vistaValidar.hidden = firmar;
-  if (firmar && estado.doc) programarRender();
-}
-
-function vistaActual() {
-  return el.vistaValidar.hidden ? "firmar" : "validar";
-}
-
 // ---------------------------------------------------------------- DNIe
 
 async function consultarDnie() {
@@ -434,10 +413,7 @@ async function despuesDeAgregar(r) {
   let abrir = null;
   if (r.agregados.length + r.duplicados.length === 1) abrir = validos[0]?.id || (r.ids_duplicados || [])[0] || null;
   else if (!estado.info) abrir = validos[0]?.id || null;
-  if (abrir) {
-    mostrarVista("firmar");
-    await abrirItem(abrir);
-  }
+  if (abrir) await abrirItem(abrir);
 }
 
 async function abrirItem(id) {
@@ -449,7 +425,6 @@ async function abrirItem(id) {
     aviso(r.mensaje, true);
     return;
   }
-  mostrarVista("firmar");
   await cargarDocumento(r);
 }
 
@@ -605,7 +580,6 @@ function vaciarVisor() {
   el.docInfo.hidden = true;
   el.chipFirmas.hidden = true;
   el.notaFirmas.hidden = true;
-  el.btnValidarAbierto.disabled = true;
   el.totalPaginas.textContent = "0";
   marcarOpcionPaginas(false);
   document.querySelector('input[name="pagina-firma"][value="ultima"]').checked = true;
@@ -709,7 +683,6 @@ async function cargarDocumento(info) {
   el.docMeta.textContent = `${plural(estado.total, "página", "páginas")} · ${tamanoLegible(info.tamano)}`;
   el.totalPaginas.textContent = String(estado.total);
   el.inpPagina.max = String(estado.total);
-  el.btnValidarAbierto.disabled = false;
 
   configurarSegunFirmas();
   actualizarDestino();
@@ -719,7 +692,6 @@ async function cargarDocumento(info) {
   el.hoja.classList.remove("cargando");
   if (carga === estado.carga) ocultarCarga(); // si hay otra carga en curso, ella lo cierra
   actualizarBotonFirmar();
-  if (vistaActual() === "validar") validar();
   refrescarCola(); // la apertura pudo agregar el documento a la cola
 }
 
@@ -950,7 +922,7 @@ function programarRender() {
 }
 
 async function renderizar() {
-  if (!estado.doc || vistaActual() !== "firmar") return;
+  if (!estado.doc) return;
   const ticket = ++estado.ticket;
   const pagina = await estado.doc.getPage(estado.pagina);
   if (ticket !== estado.ticket) return;
@@ -1944,7 +1916,6 @@ async function firmar() {
       acciones: [
         { texto: "Abrir PDF firmado", icono: "doc", primario: true, accion: () => abrirGenerado(r.salida) },
         { texto: "Mostrar en carpeta", icono: "carpeta", accion: () => mostrarEnCarpeta(r.salida) },
-        { texto: "Validar firma", icono: "escudo", accion: () => { cerrarDialogo(); mostrarVista("validar"); validar(r.salida); } },
         { texto: "Cerrar", accion: cerrarDialogo },
       ],
     });
@@ -2197,153 +2168,6 @@ async function mostrarEnCarpeta(ruta) {
   if (!r.ok) aviso(r.mensaje, true);
 }
 
-// ---------------------------------------------------------------- validación
-
-const TEXTOS = {
-  estado: {
-    valida: ["Válida", "ok", "insignia-valida"],
-    advertencia: ["Con observaciones", "alerta", "insignia-advertencia"],
-    invalida: ["No válida", "error", "insignia-invalida"],
-  },
-  integridad: { intacta: ["Íntegra", "estado-ok"], modificada: ["Alterada", "estado-mal"] },
-  cobertura: {
-    documento_completo: "Todo el documento",
-    revision_completa: "Su versión del documento",
-    parcial: "Parcial o no estándar",
-  },
-  modificaciones: {
-    ninguna: ["Ninguna", "estado-ok"],
-    permitidas: ["Permitidas (p. ej., otras firmas)", "estado-ok"],
-    no_permitidas: ["No permitidas", "estado-mal"],
-    desconocidas: ["No determinadas", "estado-aviso"],
-  },
-  confianza: {
-    confiable: ["De confianza", "estado-ok"],
-    no_confiable: ["No verificada en este equipo", "estado-aviso"],
-    revocado: ["Certificado revocado", "estado-mal"],
-  },
-};
-
-function formato(subfilter, tipo) {
-  if (tipo === "sello_de_tiempo") return "Sello de tiempo del documento";
-  if (subfilter === "/ETSI.CAdES.detached") return "PAdES (CAdES)";
-  if (subfilter === "/adbe.pkcs7.detached") return "PKCS #7";
-  return subfilter || "—";
-}
-
-function dato(titulo, valor, clase = null) {
-  return h("div", {}, h("dt", {}, titulo), h("dd", { class: clase }, valor));
-}
-
-function tarjetaFirma(f, indice) {
-  const [textoEstado, iconoEstado, claseEstado] = TEXTOS.estado[f.estado] || TEXTOS.estado.invalida;
-  const [integridad, claseIntegridad] = TEXTOS.integridad[f.integridad] || ["—", null];
-  const [modificaciones, claseMod] = TEXTOS.modificaciones[f.modificaciones] || ["—", null];
-  const [confianza, claseConf] = TEXTOS.confianza[f.confianza] || ["—", null];
-  const origen = f.origen_fecha === "sello_de_tiempo" ? " (sello de tiempo)" : f.fecha_firma ? " (reloj del equipo firmante)" : "";
-  return h(
-    "article",
-    { class: "firma", "aria-label": `Firma ${indice + 1}: ${textoEstado}` },
-    h(
-      "header",
-      { class: "firma-cabecera" },
-      h("span", { class: "firma-num", "aria-hidden": "true" }, String(indice + 1)),
-      h(
-        "div",
-        { class: "firma-quien" },
-        h("strong", {}, f.firmante || "Firmante desconocido"),
-        h("span", {}, f.emisor ? `Emitido por ${f.emisor}` : `Campo ${f.campo}`),
-      ),
-      h("span", { class: `insignia ${claseEstado}` }, icono(iconoEstado), textoEstado),
-    ),
-    h("p", { class: "firma-resumen" }, f.resumen),
-    h(
-      "dl",
-      { class: "firma-datos" },
-      dato("Fecha de firma", `${fechaLegible(f.fecha_firma)}${origen}`),
-      dato("Integridad", integridad, claseIntegridad),
-      dato("Modificaciones posteriores", modificaciones, claseMod),
-      dato("Confianza del certificado", confianza, claseConf),
-      dato("Cubre", TEXTOS.cobertura[f.cobertura] || "—"),
-      dato("Formato", formato(f.subfilter, f.tipo)),
-    ),
-  );
-}
-
-// Cada validación lleva un número que Python devuelve con su avance: el avance
-// o el resultado de una validación anterior (se empezó otra) no pisa la actual.
-let validacionActual = 0;
-let avanceValidacion = null; // { id, texto, progreso, barra } del indicador en pantalla
-
-function mostrarValidando(id) {
-  const texto = h("p", {}, "Validando firmas…");
-  const barra = h("span");
-  const progreso = h(
-    "div",
-    { class: "progreso validar-progreso", role: "progressbar", "aria-label": "Avance de la validación", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "0", hidden: true },
-    barra,
-  );
-  avanceValidacion = { id, texto, progreso, barra };
-  el.resultados.replaceChildren(
-    h(
-      "div",
-      { class: "validar-vacio" },
-      h("span", { class: "girando-chico" }),
-      texto,
-      progreso,
-      h("p", { class: "validar-espera" }, "Con muchas firmas puede tardar varios minutos, y más si se consulta la revocación en línea."),
-    ),
-  );
-}
-
-// Python avisa { id, hechas, total } antes de la primera firma y después de cada una.
-function progresoValidacion(datos) {
-  if (!datos || datos.id !== validacionActual || !(datos.total > 0)) return;
-  if (!avanceValidacion || avanceValidacion.id !== datos.id) mostrarValidando(datos.id); // «Elegir otro PDF…»
-  const { texto, progreso, barra } = avanceValidacion;
-  const hechas = Math.min(Math.max(0, Number(datos.hechas) || 0), datos.total);
-  const fraccion = Math.round((hechas / datos.total) * 100);
-  texto.textContent = `Validando firma ${Math.min(hechas + 1, datos.total)} de ${datos.total}…`;
-  progreso.hidden = false;
-  progreso.setAttribute("aria-valuenow", String(fraccion));
-  barra.style.width = `${fraccion}%`;
-}
-
-async function validar(ruta = null) {
-  const id = ++validacionActual;
-  mostrarValidando(id);
-  const r = await llamar("validar", ruta, id);
-  if (id === validacionActual) mostrarValidacion(r);
-}
-
-async function validarOtro() {
-  const anterior = validacionActual;
-  const id = ++validacionActual;
-  // El indicador aparece con el primer aviso de avance, después de elegir el PDF.
-  const r = await llamar("elegir_y_validar", id);
-  if (!r.ok && r.cancelado) {
-    if (id === validacionActual) validacionActual = anterior; // sigue la validación que estaba en curso
-    return;
-  }
-  if (id === validacionActual) mostrarValidacion(r);
-}
-
-function mostrarValidacion(r) {
-  if (!r.ok) {
-    el.resultados.replaceChildren(h("div", { class: "validar-vacio" }, icono("alerta"), h("p", {}, r.mensaje)));
-    return;
-  }
-  el.validarSub.textContent = r.nombre;
-  el.validarSub.title = r.ruta;
-  if (!r.firmas.length) {
-    el.resultados.replaceChildren(
-      h("div", { class: "validar-vacio" }, icono("escudo"), h("p", {}, "Este PDF no tiene firmas digitales.")),
-    );
-    return;
-  }
-  el.resultados.replaceChildren(...r.firmas.map(tarjetaFirma));
-}
-
 // ---------------------------------------------------------------- arrastrar y soltar
 
 // Cada «drop» pasa por: "esperando" (la respuesta de Python) -> "ruta" (Python
@@ -2384,7 +2208,6 @@ function soltarArchivo(e) {
   soltado = actual;
   // El indicador se ve desde el primer pintado tras soltar (la capa ya se quitó)
   // y sigue mientras llega la ruta, se lee el archivo y Python lo analiza.
-  mostrarVista("firmar");
   mostrarCarga(pdfs.length === 1 ? `Abriendo «${pdfs[0].name}»…` : `Abriendo ${pdfs.length} documentos…`, null, true);
   if (estado.sinArrastrar) {
     leerSoltadoPorBytes(actual); // pywebview no entrega rutas: no hay nada que esperar
@@ -2436,7 +2259,6 @@ async function abrirArchivosSoltados(archivos) {
       }
       if (estado.firmando) return;
       if (r.duplicado) aviso(`«${r.nombre}» ya está en la lista.`);
-      mostrarVista("firmar");
       await cargarDocumento(r);
       return;
     }
@@ -2560,7 +2382,6 @@ window.firmador = {
       ocultarCarga();
       return;
     }
-    mostrarVista("firmar");
     agregarSoltados(rutas, sinRuta);
   },
   alSoltarInvalido: () => {
@@ -2573,7 +2394,6 @@ window.firmador = {
     actualizarTextoVacio();
   },
   progresoLote,
-  progresoValidacion,
 };
 
 // ---------------------------------------------------------------- atajos
@@ -2599,7 +2419,6 @@ function atajos(e) {
     cerrarDocumento();
   } else if (ctrl && e.key === "Enter") {
     e.preventDefault();
-    mostrarVista("firmar");
     firmar();
   } else if (ctrl && (e.key === "+" || e.key === "=")) {
     e.preventDefault();
@@ -2613,13 +2432,7 @@ function atajos(e) {
   } else if (ctrl && e.key === "9") {
     e.preventDefault();
     ajustarPagina();
-  } else if (ctrl && e.key === "1") {
-    e.preventDefault();
-    mostrarVista("firmar");
-  } else if (ctrl && e.key === "2") {
-    e.preventDefault();
-    mostrarVista("validar");
-  } else if (!ctrl && !escribiendo(e) && vistaActual() === "firmar" && estado.doc && e.target !== el.sello) {
+  } else if (!ctrl && !escribiendo(e) && estado.doc && e.target !== el.sello) {
     const saltos = { PageDown: 1, PageUp: -1, ArrowRight: 1, ArrowLeft: -1 };
     if (e.key in saltos) {
       e.preventDefault();
@@ -2652,20 +2465,6 @@ function iniciar() {
   el.btnCerrarDoc.addEventListener("click", cerrarDocumento);
   el.btnPosicionPaginas.addEventListener("click", aplicarATodasLasPaginas);
   el.btnPosicionTodos.addEventListener("click", aplicarPosicionATodos);
-  el.tabFirmar.addEventListener("click", () => mostrarVista("firmar"));
-  el.tabValidar.addEventListener("click", () => mostrarVista("validar"));
-  for (const tab of [el.tabFirmar, el.tabValidar]) {
-    tab.addEventListener("keydown", (e) => {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      const destino = vistaActual() === "firmar" ? "validar" : "firmar";
-      mostrarVista(destino);
-      (destino === "firmar" ? el.tabFirmar : el.tabValidar).focus();
-    });
-  }
-  el.chipFirmas.addEventListener("click", () => {
-    mostrarVista("validar");
-    validar();
-  });
 
   el.btnAnt.addEventListener("click", () => irAPagina(estado.pagina - 1));
   el.btnSig.addEventListener("click", () => irAPagina(estado.pagina + 1));
@@ -2727,8 +2526,6 @@ function iniciar() {
       aceptarPin();
     }
   });
-  el.btnValidarAbierto.addEventListener("click", () => validar());
-  el.btnValidarOtro.addEventListener("click", validarOtro);
 
   iniciarArrastreSello();
   iniciarArrastrarSoltar();

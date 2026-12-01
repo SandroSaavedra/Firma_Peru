@@ -1,7 +1,7 @@
 # Firma Perú
 
 Aplicación de escritorio para Windows que firma documentos PDF con el DNI
-electrónico peruano y valida las firmas de un PDF.
+electrónico peruano.
 
 - La firma es PAdES (una sola firma digital por documento) con un sello visible
   que se puede ubicar arrastrándolo sobre la página.
@@ -159,9 +159,10 @@ sesión del DNIe. Con dos firmantes, cada parte llega a 150 firmas.
   segundo firmante firma cada parte por separado (cada una tiene 75 páginas o
   menos).
 
-La pestaña **Validar firmas** muestra, para cada firma, el firmante, la fecha,
-si el documento fue alterado, si hubo modificaciones posteriores y si el
-certificado es de confianza según los certificados raíz de Windows.
+La aplicación no valida firmas: validar un documento de 150 firmas tardaba
+25-30 minutos (unos 11 s por firma). Para revisarlas use Adobe Acrobat Reader u
+otro lector de PDF. El módulo `validacion.py` se conserva, con sus pruebas, y
+las pruebas de firma lo usan para comprobar los PDF firmados.
 
 ### Tipos de sello
 
@@ -210,9 +211,10 @@ Un PDF ya firmado se sella igual que uno sin firmas: con «Sello visible en»
 todas las páginas, la nueva firma pone su sello en cada página (en la posición
 de cada página) y las firmas anteriores siguen siendo válidas. La nueva firma
 se agrega como una revisión con su propio campo de firma y sus sellos, cambios
-permitidos después de firmar; al validar, las firmas anteriores aparecen con
-modificaciones «permitidas» (Acrobat: «la revisión cubierta por esta firma no
-se ha modificado; se han efectuado cambios posteriores»).
+permitidos después de firmar; al validarlas en un lector de PDF, las firmas
+anteriores aparecen con modificaciones «permitidas» (Acrobat: «la revisión
+cubierta por esta firma no se ha modificado; se han efectuado cambios
+posteriores»).
 
 > **Documentos firmados «en todas las páginas» con versiones anteriores de la
 > aplicación** (un campo de firma con un sello-widget en cada página): Acrobat

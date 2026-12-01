@@ -13,6 +13,7 @@ from pyhanko.pdf_utils.reader import PdfFileReader
 
 import app
 import dnie_pkcs11
+from validacion import validar_pdf
 
 # Valores de app.py antes de que el fixture `appdata` (conftest) los reemplace en cada prueba.
 LOGO_INICIAL_ORIGINAL = app.LOGO_INICIAL
@@ -87,9 +88,8 @@ def test_abrir_firmar_y_validar(api, pdf_multipagina, monkeypatch):
     assert r["nombre"] == "entrada_firmado.pdf"
     assert r["paginas_selladas"] == [0, 1, 2] and r["modo"] == "contenido"
 
-    v = api.validar(r["salida"])
-    assert v["ok"] and len(v["firmas"]) == 1
-    assert v["firmas"][0]["integridad"] == "intacta"
+    v = validar_pdf(r["salida"], permitir_red=False)
+    assert len(v) == 1 and v[0]["integridad"] == "intacta"
 
     # Segunda firma sobre el PDF ya firmado: no sobrescribe y sella cada página como la primera.
     info2 = api.abrir_ruta(r["salida"])
@@ -209,8 +209,7 @@ def test_abrir_por_bytes_devuelve_la_misma_forma_que_por_ruta(api, pdf_multipagi
     assert info["salida_sugerida"] == str(tmp_path / "Contrato_firmado.pdf")
     assert _bajar(api, info) == datos
 
-    v = api.validar()
-    assert v["ok"] and v["firmas"] == [] and v["nombre"] == "Contrato.PDF"
+    assert Path(api._pdf["archivo"]).read_bytes() == datos  # la copia privada que se firma
 
 
 def test_abrir_por_bytes_rechaza_lo_que_no_es_pdf(api):
@@ -273,8 +272,8 @@ def test_firmar_pdf_abierto_por_bytes_pide_donde_guardar(api, pdf_multipagina, t
 
     # «Abrir PDF firmado» y «Mostrar en carpeta» lo permiten.
     assert api._permitida(r["salida"]) is not None
-    v = api.validar(r["salida"])
-    assert v["ok"] and v["firmas"][0]["integridad"] == "intacta"
+    v = validar_pdf(r["salida"], permitir_red=False)
+    assert v[0]["integridad"] == "intacta"
 
 
 def test_firmar_pdf_abierto_por_bytes_cancelado_no_escribe_nada(api, pdf_multipagina, tmp_path, monkeypatch):
@@ -657,7 +656,7 @@ def test_firmar_usa_la_posicion_propia_de_cada_pagina(api, pdf_multipagina):
         (356.0, 306.0, 396.0, 466.0),
         (119.0, 673.6, 279.0, 713.6),
     ]
-    assert len(api.validar(r["salida"])["firmas"]) == 1
+    assert len(validar_pdf(r["salida"], permitir_red=False)) == 1
 
 
 def test_posiciones_por_pagina_mal_formadas_se_ignoran(api, pdf_multipagina):
@@ -972,9 +971,8 @@ def test_firmar_cada_pagina_con_pin(api, pdf_multipagina, sesion_con_pin, caplog
     assert avance == [(0, 3), (1, 3), (2, 3), (3, 3)]
     assert all(PIN not in codigo for codigo in ventana.js)
 
-    v = api.validar(r["salida"])
-    assert v["ok"] and len(v["firmas"]) == 3
-    assert all(f["integridad"] == "intacta" for f in v["firmas"])
+    v = validar_pdf(r["salida"], permitir_red=False)
+    assert len(v) == 3 and all(f["integridad"] == "intacta" for f in v)
 
 
 def test_el_pin_solo_se_usa_con_cada_pagina(api, pdf_multipagina, sesion_con_pin, caplog):
@@ -1130,9 +1128,8 @@ def test_firmar_un_documento_largo_lo_divide_en_partes(api, tmp_path, sesion_con
     assert api.mostrar_en_carpeta(r["partes"][0]) == {"ok": True}
     assert llamadas == [f'explorer /select,"{Path(r["partes"][0]).resolve()}"']
     for parte, paginas in zip(r["partes"], (3, 3, 1)):
-        v = api.validar(parte)
-        assert v["ok"] and len(v["firmas"]) == paginas
-        assert all(f["integridad"] == "intacta" for f in v["firmas"])
+        v = validar_pdf(parte, permitir_red=False)
+        assert len(v) == paginas and all(f["integridad"] == "intacta" for f in v)
 
 
 def test_documento_firmado_largo_se_rechaza_sin_abrir_la_llave(api, tmp_path, sesion_con_pin, partes_de_3, monkeypatch):
@@ -1247,62 +1244,14 @@ def test_soltar_se_escucha_en_la_capa_de_soltar_y_no_serializa_todo_el_documento
     assert drop_doc.callback == a._al_soltar
 
 
-# --- avance de la validación («Validando firma X de N») ------------------------
+# --- sin validación de firmas en la aplicación --------------------------------
+#
+# La vista «Validar firmas» se quitó (25-30 minutos con 150 firmas). Las pruebas
+# de firma comprueban el resultado con la biblioteca `validacion.validar_pdf`.
 
 
-@pytest.fixture
-def pdf_dos_firmas(tmp_path, pdf_multipagina, firmante):
-    from firma_pdf import OpcionesFirma, firmar_pdf
-
-    primera = tmp_path / "primera.pdf"
-    firmar_pdf(pdf_multipagina, primera, firmante, "PRUEBA", OpcionesFirma())
-    segunda = tmp_path / "segunda.pdf"
-    firmar_pdf(primera, segunda, firmante, "PRUEBA", OpcionesFirma(paginas="todas"))
-    return segunda
-
-
-def _avances_de_validacion(ventana):
-    datos = []
-    for codigo in ventana.js:
-        m = re.search(r"progresoValidacion\((.*)\)\s*$", codigo, re.S)
-        if m:
-            datos.append(json.loads(m.group(1)))
-    return datos
-
-
-def test_validar_envia_el_avance_a_la_interfaz(api, pdf_dos_firmas):
-    ventana = _VentanaConAvance()
-    api._asignar_ventana(ventana)
-    v = api.validar(str(pdf_dos_firmas), 7)
-    assert v["ok"] and len(v["firmas"]) == 2
-    assert _avances_de_validacion(ventana) == [
-        {"id": 7, "hechas": 0, "total": 2},
-        {"id": 7, "hechas": 1, "total": 2},
-        {"id": 7, "hechas": 2, "total": 2},
-    ]
-
-
-def test_elegir_y_validar_envia_el_avance_con_su_identificador(api, pdf_dos_firmas):
-    class _VentanaQueElige(_VentanaConAvance):
-        def create_file_dialog(self, tipo, **opciones):
-            return [str(pdf_dos_firmas)]
-
-    ventana = _VentanaQueElige()
-    api._asignar_ventana(ventana)
-    v = api.elegir_y_validar(3)
-    assert v["ok"] and len(v["firmas"]) == 2
-    assert [a["id"] for a in _avances_de_validacion(ventana)] == [3, 3, 3]
-
-
-def test_validar_sin_ventana_o_con_ventana_que_falla_no_se_interrumpe(api, pdf_dos_firmas):
-    assert api._ventana is None
-    v = api.validar(str(pdf_dos_firmas))
-    assert v["ok"] and len(v["firmas"]) == 2
-
-    class _VentanaRota(VentanaFalsa):
-        def evaluate_js(self, codigo):
-            raise RuntimeError("la ventana se cerró")
-
-    api._asignar_ventana(_VentanaRota(None))
-    v = api.validar(str(pdf_dos_firmas))
-    assert v["ok"] and len(v["firmas"]) == 2
+def test_la_api_ya_no_valida_firmas():
+    assert not hasattr(app.Api, "validar")
+    assert not hasattr(app.Api, "elegir_y_validar")
+    assert not hasattr(app.Api, "_emitir_progreso_validacion")
+    assert "validacion" not in Path(app.__file__).read_text(encoding="utf-8")

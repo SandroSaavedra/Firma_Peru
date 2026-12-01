@@ -1,6 +1,7 @@
 """
 Firma Perú: aplicación de escritorio (pywebview) para ver un PDF, ubicar el
-sello, firmarlo con el DNIe a través de Windows CNG y validar firmas.
+sello y firmarlo con el DNIe a través de Windows CNG. Las firmas no se validan
+aquí: con muchas firmas tardaba demasiado (el módulo de validación queda como biblioteca).
 
 La interfaz (HTML/CSS/JS en ui/) llama a los métodos públicos de `Api`. Los
 errores se devuelven como datos ({"ok": False, "mensaje": ...}), no como
@@ -60,7 +61,6 @@ from firma_pdf import (
 )
 from registro import carpeta_registros, configurar_registro
 from version import VERSION
-from validacion import validar_pdf
 
 logger = logging.getLogger("firmador")
 
@@ -552,7 +552,7 @@ class Api:
     def __init__(self):
         self._ventana = None
         # Documento abierto: ruta (None si llegó como bytes), nombre, archivo
-        # (copia en disco que se lee para firmar/validar), datos y token.
+        # (copia en disco que se lee para firmar), datos y token.
         self._pdf: dict | None = None
         self._generados: set[str] = set()  # rutas que la interfaz puede abrir/mostrar
         self._ejecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="firma")
@@ -1615,55 +1615,6 @@ class Api:
         )
         self._emitir_progreso({"evento": "fin", "resumen": resumen})
         return {"ok": True, **resumen, "cola": self._cola_publica()}
-
-    # --- validación -------------------------------------------------------
-
-    def validar(self, ruta: str | None = None, id_validacion=None) -> dict:
-        """
-        Valida las firmas del PDF indicado o, si no se indica, del abierto. El
-        avance («Validando firma X de N») llega a la interfaz con
-        `progresoValidacion` y el `id_validacion` que eligió la interfaz, para
-        que descarte el avance de una validación anterior.
-        """
-        nombre = None
-        visible = ruta
-        if not ruta:
-            if not self._pdf:
-                return {"ok": False, "mensaje": "Abra primero un PDF."}
-            ruta = self._pdf["archivo"]
-            nombre = self._pdf["nombre"]
-            visible = self._pdf["ruta"] or nombre
-
-        def progreso(hechas: int, total: int):
-            self._emitir_progreso_validacion({"id": id_validacion, "hechas": hechas, "total": total})
-
-        try:
-            firmas = validar_pdf(ruta, progreso=progreso)
-        except FileNotFoundError:
-            return {"ok": False, "mensaje": "No se encontró el archivo."}
-        except Exception as e:  # noqa: BLE001
-            logger.exception("validar")
-            return {"ok": False, "mensaje": f"No se pudo validar el PDF: {e}"}
-        return {"ok": True, "ruta": str(visible), "nombre": nombre or Path(ruta).name, "firmas": firmas}
-
-    def elegir_y_validar(self, id_validacion=None) -> dict:
-        if self._ventana is None:
-            return {"ok": False, "mensaje": "La ventana no está disponible."}
-        seleccion = self._ventana.create_file_dialog(
-            webview.FileDialog.OPEN, file_types=("Documentos PDF (*.pdf)",)
-        )
-        if not seleccion:
-            return {"ok": False, "cancelado": True}
-        return self.validar(seleccion[0], id_validacion)
-
-    def _emitir_progreso_validacion(self, datos: dict):
-        """Una vez por firma (segundos entre una y otra): no satura el puente con la interfaz."""
-        if self._ventana is None:
-            return
-        try:
-            self._ventana.evaluate_js(f"window.firmador && window.firmador.progresoValidacion({json.dumps(datos)})")
-        except Exception:  # noqa: BLE001 - el avance es informativo
-            logger.debug("No se pudo enviar el avance de la validación", exc_info=True)
 
     # --- archivos generados -----------------------------------------------
 

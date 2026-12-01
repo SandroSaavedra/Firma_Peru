@@ -553,10 +553,8 @@ const el = {
 const TAM_SUBIDA = 512 * 1024;
 function aviso(texto) { registro.push(["aviso", texto]); }
 function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
-function mostrarVista(v) { registro.push(["vista", v]); }
 function bytesABase64() { return "QQ=="; }
 function progresoLote() {}
-function progresoValidacion() {}
 async function llamar(metodo, ...args) {
   registro.push(["llamar", metodo, reloj]);
   if (metodo === "abrir_bytes_inicio") return { ok: true, token: "t" };
@@ -697,172 +695,32 @@ def test_la_capa_de_soltar_recibe_el_drop_durante_el_arrastre():
     assert regla and "pointer-events: auto" in regla.group(1)
 
 
-# --- avance de la validación (se ejecuta en node con dobles) -------------------
+# --- sin validación de firmas en la aplicación ----------------------------------
 #
-# La sección «validación» de ui/app.js se ejecuta tal cual con un DOM mínimo y
-# un `llamar` que deja cada validación pendiente hasta que la prueba la
-# resuelve: así se comprueba que el avance de una validación anterior no pisa
-# la que está en pantalla.
-
-_DOBLES_VALIDACION = r"""
-class Nodo {
-  constructor(etiqueta, texto = "") {
-    this.etiqueta = etiqueta;
-    this.atributos = {};
-    this.hijos = [];
-    this.style = {};
-    this.hidden = false;
-    this.className = "";
-    this.texto = texto;
-  }
-  setAttribute(k, v) {
-    this.atributos[k] = String(v);
-    if (k === "hidden") this.hidden = true;
-  }
-  getAttribute(k) { return this.atributos[k]; }
-  append(...n) { this.hijos.push(...n); }
-  replaceChildren(...n) { this.hijos = n; }
-  set textContent(t) { this.texto = String(t); this.hijos = []; }
-  get textContent() { return this.hidden ? "" : this.texto + this.hijos.map((x) => x.textContent).join(" "); }
-}
-function h(etiqueta, atributos = {}, ...hijos) {
-  const nodo = new Nodo(etiqueta);
-  for (const [k, v] of Object.entries(atributos)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === "class") nodo.className = v;
-    else nodo.setAttribute(k, v === true ? "" : v);
-  }
-  for (const hijo of hijos.flat()) {
-    if (hijo === null || hijo === undefined || hijo === false) continue;
-    nodo.append(hijo instanceof Nodo ? hijo : new Nodo("#texto", String(hijo)));
-  }
-  return nodo;
-}
-function icono() { return new Nodo("svg"); }
-function fechaLegible(x) { return String(x); }
-function buscar(nodo, clase) {
-  if ((nodo.className || "").split(" ").includes(clase)) return nodo;
-  for (const hijo of nodo.hijos) {
-    const r = buscar(hijo, clase);
-    if (r) return r;
-  }
-  return null;
-}
-const el = { resultados: new Nodo("div"), validarSub: new Nodo("p") };
-const llamadas = [];
-async function llamar(metodo, ...args) {
-  return new Promise((resolver) => llamadas.push({ metodo, args, resolver }));
-}
-const vaciar = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
-"""
-
-_ESCENARIOS_VALIDACION = r"""
-function pantalla() {
-  const barra = buscar(el.resultados, "validar-progreso");
-  return {
-    texto: el.resultados.textContent.replace(/\s+/g, " ").trim(),
-    barra: barra && !barra.hidden ? barra.hijos[0].style.width : null,
-    valor: barra && !barra.hidden ? barra.getAttribute("aria-valuenow") : null,
-  };
-}
-const sinFirmas = { ok: true, nombre: "a.pdf", ruta: "C:\\a.pdf", firmas: [] };
-(async () => {
-  const salida = {};
-  validar();
-  const primera = llamadas[0];
-  salida.llamada = { metodo: primera.metodo, args: primera.args };
-  salida.inicio = pantalla();
-  progresoValidacion({ id: primera.args[1], hechas: 0, total: 3 });
-  salida.cero = pantalla();
-  progresoValidacion({ id: primera.args[1], hechas: 2, total: 3 });
-  salida.dos = pantalla();
-
-  // Otra validación empieza: el avance y el resultado de la primera ya no se muestran.
-  validar();
-  const segunda = llamadas[1];
-  salida.ids_distintos = segunda.args[1] !== primera.args[1];
-  progresoValidacion({ id: primera.args[1], hechas: 3, total: 3 });
-  salida.avance_viejo = pantalla();
-  primera.resolver({ ...sinFirmas, nombre: "vieja.pdf" });
-  await vaciar();
-  salida.resultado_viejo = { pantalla: pantalla(), sub: el.validarSub.textContent };
-  progresoValidacion({ id: segunda.args[1], hechas: 1, total: 2 });
-  salida.avance_nuevo = pantalla();
-  segunda.resolver(sinFirmas);
-  await vaciar();
-  salida.resultado_nuevo = pantalla();
-
-  // «Elegir otro PDF…»: el indicador aparece con el primer aviso de Python.
-  validarOtro();
-  const otra = llamadas[2];
-  salida.otra = { metodo: otra.metodo, args: otra.args, antes: pantalla() };
-  progresoValidacion({ id: otra.args[0], hechas: 0, total: 4 });
-  salida.otra.avance = pantalla();
-  otra.resolver(sinFirmas);
-  await vaciar();
-
-  // Cancelar el diálogo no deja colgada la validación que seguía en curso.
-  validar();
-  const curso = llamadas[3];
-  validarOtro();
-  const cancelada = llamadas[4];
-  cancelada.resolver({ ok: false, cancelado: true });
-  await vaciar();
-  progresoValidacion({ id: curso.args[1], hechas: 1, total: 2 });
-  salida.tras_cancelar = pantalla();
-  curso.resolver(sinFirmas);
-  await vaciar();
-  salida.tras_cancelar_resultado = pantalla();
-  process.stdout.write(JSON.stringify(salida));
-})();
-"""
+# Validar una parte de 150 firmas tardaba 25-30 minutos (unos 11 s por firma en
+# el análisis de cambios de pyHanko): la vista «Validar firmas» se quitó.
+# `validacion.py` sigue como biblioteca (con sus pruebas) por si vuelve.
 
 
-@pytest.fixture(scope="module")
-def validacion_en_node():
-    if NODE is None:
-        pytest.skip("Node.js no está en el PATH")
-    script = "\n".join([_DOBLES_VALIDACION, _seccion(_js(), "validación", "arrastrar y soltar"), _ESCENARIOS_VALIDACION])
-    proceso = subprocess.run([NODE, "-"], input=script, capture_output=True, text=True, encoding="utf-8", timeout=60)
-    assert proceso.returncode == 0, proceso.stderr
-    return json.loads(proceso.stdout)
+def test_la_interfaz_ya_no_ofrece_validar_firmas():
+    html, js = _html(), _js()
+    for texto in ("Validar firmas", "Validar el PDF abierto", "Elegir otro PDF", "Validar firma"):
+        assert texto not in html and texto not in js, texto
+    for id_ in ("tab-firmar", "tab-validar", "vista-validar", "btn-validar-abierto", "btn-validar-otro", "resultados"):
+        assert id_ not in _ids_html(), id_
+    assert 'role="tablist"' not in html and 'role="tab"' not in html
+    assert 'llamar("validar"' not in js and 'llamar("elegir_y_validar"' not in js
+    assert "mostrarVista" not in js and "vistaActual" not in js
+    assert "// " + "-" * 64 + " validación" not in js
 
 
-def test_validar_muestra_validando_firma_x_de_n_con_barra(validacion_en_node):
-    r = validacion_en_node
-    assert r["llamada"]["metodo"] == "validar" and r["llamada"]["args"][0] is None
-    assert "Validando firmas…" in r["inicio"]["texto"] and r["inicio"]["barra"] is None
-    assert "revocación en línea" in r["inicio"]["texto"]  # la nota de que puede tardar sigue
-    assert "Validando firma 1 de 3…" in r["cero"]["texto"] and r["cero"]["barra"] == "0%"
-    assert "Validando firma 3 de 3…" in r["dos"]["texto"] and r["dos"]["barra"] == "67%" and r["dos"]["valor"] == "67"
-    assert "revocación en línea" in r["dos"]["texto"]
+def test_python_ya_no_envia_el_avance_de_la_validacion():
+    expuesto = re.search(r"window\.firmador = \{(.*?)\n\};", _js(), re.S).group(1)
+    assert "progresoValidacion" not in expuesto
+    assert "progresoValidacion" not in _js()
 
 
-def test_el_avance_de_una_validacion_anterior_no_pisa_la_actual(validacion_en_node):
-    r = validacion_en_node
-    assert r["ids_distintos"] is True
-    assert "Validando firmas…" in r["avance_viejo"]["texto"] and r["avance_viejo"]["barra"] is None
-    assert "Validando firmas…" in r["resultado_viejo"]["pantalla"]["texto"]  # el resultado viejo no se muestra
-    assert r["resultado_viejo"]["sub"] == ""
-    assert "Validando firma 2 de 2…" in r["avance_nuevo"]["texto"]
-    assert "no tiene firmas" in r["resultado_nuevo"]["texto"]
-
-
-def test_elegir_otro_pdf_muestra_el_avance_con_su_identificador(validacion_en_node):
-    r = validacion_en_node["otra"]
-    assert r["metodo"] == "elegir_y_validar" and isinstance(r["args"][0], int)
-    assert "no tiene firmas" in r["antes"]["texto"]  # mientras el diálogo está abierto no cambia nada
-    assert "Validando firma 1 de 4…" in r["avance"]["texto"] and r["avance"]["barra"] == "0%"
-
-
-def test_cancelar_elegir_otro_pdf_no_deja_colgada_la_validacion_en_curso(validacion_en_node):
-    r = validacion_en_node
-    assert "Validando firma 2 de 2…" in r["tras_cancelar"]["texto"]
-    assert "no tiene firmas" in r["tras_cancelar_resultado"]["texto"]
-
-
-def test_python_puede_enviar_el_avance_de_la_validacion():
-    js = _js()
-    expuesto = re.search(r"window\.firmador = \{(.*?)\n\};", js, re.S).group(1)
-    assert re.search(r"^\s*progresoValidacion,?$", expuesto, re.M)
-    assert 'llamar("validar", ruta, id)' in js and 'llamar("elegir_y_validar", id)' in js
+def test_las_firmas_previas_del_documento_son_solo_informativas():
+    # El indicador «N firmas» junto al nombre ya no abre ninguna vista.
+    assert re.search(r'<span class="chip chip-firmas" id="chip-firmas"', _html())
+    assert "chipFirmas.addEventListener" not in _js()
