@@ -14,7 +14,24 @@ electrónico peruano y valida las firmas de un PDF.
 - Windows 10 u 11 con el lector de tarjetas y el software del DNIe de RENIEC instalados.
 - Python 3.12 (64 bits) y el runtime WebView2 de Microsoft (incluido en Windows 11).
 
-## Instalación
+## Descarga e instalación
+
+1. Vaya a la sección **[Releases](../../releases)** y descargue
+   `FirmaPeru-Setup-<versión>.exe` de la última versión.
+2. Ejecute el instalador y siga los pasos. **No requiere permisos de
+   administrador**: se instala solo para el usuario actual.
+3. Abra **Firma Perú** desde el menú Inicio (o desde el acceso directo del
+   escritorio, si lo marcó durante la instalación).
+
+Para desinstalar: **Configuración → Aplicaciones → Firma Perú → Desinstalar**.
+
+### Aviso de Windows SmartScreen
+
+El instalador no está firmado con un certificado de editor, por lo que Windows
+puede mostrar «Windows protegió su PC» al ejecutarlo. Para continuar, pulse
+**Más información** y luego **Ejecutar de todas formas**.
+
+## Instalación desde el código fuente
 
 ```powershell
 python -m pip install -r requirements.txt
