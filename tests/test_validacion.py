@@ -11,10 +11,12 @@ from asn1crypto import x509 as asn1_x509
 from cryptography import x509 as c_x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
+from cryptography.x509 import ocsp as c_ocsp
+from cryptography.x509.oid import AuthorityInformationAccessOID, NameOID
 from pyhanko.pdf_utils import generic
 from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
-from pyhanko_certvalidator.fetchers.aiohttp_fetchers import crl_client
+from pyhanko_certvalidator import errors as errores_certvalidator
+from pyhanko_certvalidator.fetchers.aiohttp_fetchers.util import LazySession
 
 import validacion
 from conftest import A4, construir_pdf
@@ -222,16 +224,29 @@ def test_firma_visible_despues_de_certificar_es_cambio_permitido(tmp_path, pdf_m
 #
 # Cadena de prueba: una CA raíz (de confianza con `raices_extra`) y un
 # certificado de firmante con dos puntos de distribución de CRL, como los de
-# RENIEC (crl y crl2). La descarga se simula reemplazando `_grab_crl` del
-# cliente aiohttp de pyHanko: nunca hay red real.
+# RENIEC (crl y crl2). La descarga se simula reemplazando `_descargar_crl`
+# (el que usa el descargador de CRL del contexto en línea): nunca hay red real.
 
 URL_CRL_1 = "http://crl.prueba.invalid/ca.crl"
 URL_CRL_2 = "http://crl2.prueba.invalid/ca.crl"
+URL_OCSP = "http://ocsp.prueba.invalid"
 
 
 @pytest.fixture(scope="module")
 def cadena_con_crl():
     """(llave del firmante, cert del firmante, cert de la CA) en asn1crypto y una CRL vacía (DER) de la CA."""
+    cadena = _crear_cadena(con_ocsp=False)
+    return cadena["llave"], cadena["hoja"], cadena["ca"], cadena["crl"]
+
+
+@pytest.fixture(scope="module")
+def cadena_con_ocsp():
+    """Como los certificados de RENIEC: el del firmante declara OCSP (AIA) y dos CRL."""
+    return _crear_cadena(con_ocsp=True)
+
+
+def _crear_cadena(con_ocsp: bool) -> dict:
+    """CA raíz y firmante con dos puntos de distribución de CRL y, si `con_ocsp`, un respondedor OCSP."""
     ahora = datetime.datetime.now(datetime.timezone.utc)
     llave_ca = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     nombre_ca = c_x509.Name([c_x509.NameAttribute(NameOID.COMMON_NAME, "CA PRUEBA REVOCACION")])
@@ -255,7 +270,7 @@ def cadena_con_crl():
         .sign(llave_ca, hashes.SHA256())
     )
     llave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    hoja = (
+    constructor = (
         c_x509.CertificateBuilder()
         .subject_name(c_x509.Name([c_x509.NameAttribute(NameOID.COMMON_NAME, "FIRMANTE CON CRL")]))
         .issuer_name(nombre_ca)
@@ -280,8 +295,15 @@ def cadena_con_crl():
             ),
             critical=False,
         )
-        .sign(llave_ca, hashes.SHA256())
     )
+    if con_ocsp:
+        constructor = constructor.add_extension(
+            c_x509.AuthorityInformationAccess(
+                [c_x509.AccessDescription(AuthorityInformationAccessOID.OCSP, c_x509.UniformResourceIdentifier(URL_OCSP))]
+            ),
+            critical=False,
+        )
+    hoja = constructor.sign(llave_ca, hashes.SHA256())
 
     def asn1(cert):
         return asn1_x509.Certificate.load(cert.public_bytes(serialization.Encoding.DER))
@@ -299,16 +321,34 @@ def cadena_con_crl():
         .sign(llave_ca, hashes.SHA256())
         .public_bytes(serialization.Encoding.DER)
     )
-    return llave_asn1, asn1(hoja), asn1(ca), crl_vacia
+    return {
+        "llave": llave_asn1,
+        "hoja": asn1(hoja),
+        "ca": asn1(ca),
+        "crl": crl_vacia,
+        "llave_ca": llave_ca,
+        "hoja_c": hoja,
+        "ca_c": ca,
+    }
 
 
 @pytest.fixture
 def pdf_tres_firmas_con_crl(tmp_path, pdf_multipagina, cadena_con_crl):
     """Tres firmas de aprobación del mismo firmante (como «cada_pagina»)."""
+    llave, hoja, ca, _ = cadena_con_crl
+    return _tres_firmas(tmp_path, pdf_multipagina, llave, hoja, ca)
+
+
+@pytest.fixture
+def pdf_tres_firmas_con_ocsp(tmp_path, pdf_multipagina, cadena_con_ocsp):
+    c = cadena_con_ocsp
+    return _tres_firmas(tmp_path, pdf_multipagina, c["llave"], c["hoja"], c["ca"])
+
+
+def _tres_firmas(tmp_path, pdf_multipagina, llave, hoja, ca):
     from pyhanko.sign import signers
     from pyhanko_certvalidator.registry import SimpleCertificateStore
 
-    llave, hoja, ca, _ = cadena_con_crl
     firmante = signers.SimpleSigner(
         signing_cert=hoja, signing_key=llave, cert_registry=SimpleCertificateStore.from_certs([ca])
     )
@@ -370,7 +410,7 @@ def test_crl_que_vence_el_tiempo_no_invalida_ni_se_reintenta(monkeypatch, pdf_tr
             raise asyncio.TimeoutError
         await asyncio.sleep(3600)  # servidor que no responde
 
-    monkeypatch.setattr(crl_client, "_grab_crl", descarga_falsa)
+    monkeypatch.setattr(validacion, "_descargar_crl", descarga_falsa)
     resultado, error, segundos = _validar_con_limite(
         pdf_tres_firmas_con_crl, 30, permitir_red=True, raices_extra=[cadena_con_crl[2]]
     )
@@ -386,7 +426,7 @@ def test_consultas_que_no_responden_terminan_en_tiempo_acotado(monkeypatch, pdf_
     async def descarga_colgada(url, **kwargs):
         await asyncio.sleep(3600)
 
-    monkeypatch.setattr(crl_client, "_grab_crl", descarga_colgada)
+    monkeypatch.setattr(validacion, "_descargar_crl", descarga_colgada)
     monkeypatch.setattr(validacion, "LIMITE_EN_LINEA", 1.0, raising=False)
     resultado, error, segundos = _validar_con_limite(
         pdf_tres_firmas_con_crl, 30, permitir_red=True, raices_extra=[cadena_con_crl[2]]
@@ -412,7 +452,7 @@ def test_revocacion_consultada_con_crl_disponible(monkeypatch, pdf_tres_firmas_c
         pedidas.append(url)
         return asn1_crl.CertificateList.load(crl_der)
 
-    monkeypatch.setattr(crl_client, "_grab_crl", descarga_ok)
+    monkeypatch.setattr(validacion, "_descargar_crl", descarga_ok)
     resultado = validacion.validar_pdf(pdf_tres_firmas_con_crl, permitir_red=True, raices_extra=[cadena_con_crl[2]])
     assert [f["estado"] for f in resultado] == ["valida"] * 3
     assert [f["revocacion"] for f in resultado] == ["consultada"] * 3
@@ -427,9 +467,188 @@ def test_descarga_rechazada_tolerada_por_pyhanko_se_informa_no_consultada(monkey
     async def descarga_rechazada(url, **kwargs):
         raise errors.CRLFetchError(f"Failure to fetch CRL from URL {url}")
 
-    monkeypatch.setattr(crl_client, "_grab_crl", descarga_rechazada)
+    monkeypatch.setattr(validacion, "_descargar_crl", descarga_rechazada)
     resultado = validacion.validar_pdf(pdf_tres_firmas_con_crl, permitir_red=True, raices_extra=[cadena_con_crl[2]])
     _sin_revocacion_pero_integras(resultado)
+
+
+# --- CRL enormes y OCSP (registro de 2026-12-01 12:41) --------------------------
+#
+# La CRL de «ECEP-RENIEC CA Class 2 II» ocupa 113.701.925 bytes (2,9 millones
+# de entradas). Se descarga en ~5 s, pero pyHanko la recorre dentro del bucle
+# de asyncio (trabajo síncrono): 82 s sin un solo await y 5,5 GB de memoria
+# con las dos copias (crl y crl2), así que ningún límite de tiempo actuaba.
+# Se llegaba a ella porque pyHanko rechazaba la respuesta OCSP de RENIEC
+# («OCSP response is too recent»): RENIEC la emite en el momento y vale 1 s,
+# pero el instante de validación se fija al crear el contexto.
+#
+# Aquí la red se simula con una sesión HTTP falsa (`LazySession.get_session`):
+# GET para las CRL, POST para OCSP. Nunca hay red real.
+
+TAMANO_CRL_RENIEC = 113_701_925
+
+
+class _RespuestaFalsa:
+    """Respuesta HTTP simulada que cuenta los bytes del cuerpo que se leen."""
+
+    def __init__(self, cuerpo=b"", tamano=None, declarar_tamano=True):
+        self.cuerpo = cuerpo
+        self.tamano = len(cuerpo) if tamano is None else tamano
+        self.content_length = self.tamano if declarar_tamano else None
+        self.leidos = 0
+        self.content = self  # `respuesta.content.iter_chunked(...)` de aiohttp
+
+    async def read(self):
+        self.leidos = self.tamano  # lee el cuerpo entero
+        return self.cuerpo
+
+    async def iter_chunked(self, n):
+        while self.leidos < self.tamano:
+            trozo = min(n, self.tamano - self.leidos)
+            if self.tamano == len(self.cuerpo):
+                datos = self.cuerpo[self.leidos : self.leidos + trozo]
+            else:
+                datos = b"\0" * trozo  # cuerpo «virtual» de una CRL enorme
+            self.leidos += trozo
+            yield datos
+
+
+class _Abierta:
+    def __init__(self, respuesta):
+        self.respuesta = respuesta
+
+    async def __aenter__(self):
+        return self.respuesta
+
+    async def __aexit__(self, *excepcion):
+        return False
+
+
+class _SesionFalsa:
+    """Sesión aiohttp simulada: `crl(url)` da la respuesta de cada GET y `ocsp(datos)` el cuerpo de cada POST."""
+
+    def __init__(self, crl=None, ocsp=None):
+        self.crl = crl
+        self.ocsp = ocsp
+        self.get_pedidas = []
+        self.post_pedidas = []
+        self.respuestas = []
+
+    def get(self, url, **kwargs):
+        self.get_pedidas.append(url)
+        respuesta = self.crl(url)
+        self.respuestas.append(respuesta)
+        return _Abierta(respuesta)
+
+    def post(self, url, data=None, **kwargs):
+        self.post_pedidas.append(url)
+        return _Abierta(_RespuestaFalsa(self.ocsp(data)))
+
+
+def _usar_sesion(monkeypatch, sesion):
+    monkeypatch.setattr(LazySession, "get_session", lambda self: sesion)
+
+
+def _respondedor_ocsp(cadena, revocado=False):
+    """
+    Respondedor OCSP como el de RENIEC: firma la respuesta en el momento y la
+    da por válida 1 s (thisUpdate → nextUpdate). Aquí se emite 3 s después
+    de empezar a validar, como tras el análisis de diferencias de un documento real.
+    """
+
+    def responder(datos):
+        solicitud = c_ocsp.load_der_ocsp_request(datos)
+        emitida = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=3)
+        constructor = c_ocsp.OCSPResponseBuilder().add_response(
+            cert=cadena["hoja_c"],
+            issuer=cadena["ca_c"],
+            algorithm=solicitud.hash_algorithm,
+            cert_status=c_ocsp.OCSPCertStatus.REVOKED if revocado else c_ocsp.OCSPCertStatus.GOOD,
+            this_update=emitida,
+            next_update=emitida + datetime.timedelta(seconds=1),
+            revocation_time=emitida - datetime.timedelta(hours=1) if revocado else None,
+            revocation_reason=None,
+        )
+        constructor = constructor.responder_id(c_ocsp.OCSPResponderEncoding.HASH, cadena["ca_c"])
+        for extension in solicitud.extensions:  # el nonce de la solicitud
+            constructor = constructor.add_extension(extension.value, extension.critical)
+        return constructor.sign(cadena["llave_ca"], hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+    return responder
+
+
+def _crl_enorme(url):
+    return _RespuestaFalsa(tamano=TAMANO_CRL_RENIEC)
+
+
+def test_crl_con_content_length_mayor_al_tope_se_rechaza_sin_leerla():
+    respuesta = _RespuestaFalsa(tamano=TAMANO_CRL_RENIEC)
+    sesion = _SesionFalsa(crl=lambda url: respuesta)
+    with pytest.raises(errores_certvalidator.CRLFetchError, match="bytes"):
+        asyncio.run(validacion._descargar_crl(URL_CRL_1, user_agent="prueba", session=sesion, timeout=5))
+    assert respuesta.leidos == 0
+
+
+def test_crl_sin_content_length_se_corta_al_pasar_el_tope():
+    respuesta = _RespuestaFalsa(tamano=TAMANO_CRL_RENIEC, declarar_tamano=False)
+    sesion = _SesionFalsa(crl=lambda url: respuesta)
+    with pytest.raises(errores_certvalidator.CRLFetchError):
+        asyncio.run(validacion._descargar_crl(URL_CRL_1, user_agent="prueba", session=sesion, timeout=5))
+    assert validacion.TAMANO_MAXIMO_CRL < respuesta.leidos <= validacion.TAMANO_MAXIMO_CRL + 1024 * 1024
+
+
+def test_crl_pequena_se_descarga_entera(cadena_con_crl):
+    from asn1crypto import crl as asn1_crl
+
+    crl_der = cadena_con_crl[3]
+    sesion = _SesionFalsa(crl=lambda url: _RespuestaFalsa(crl_der, declarar_tamano=False))
+    lista = asyncio.run(validacion._descargar_crl(URL_CRL_1, user_agent="prueba", session=sesion, timeout=5))
+    assert isinstance(lista, asn1_crl.CertificateList)
+    assert lista.dump() == crl_der
+
+
+def test_crl_enorme_no_se_descarga_y_la_validacion_termina_enseguida(
+    monkeypatch, pdf_tres_firmas_con_crl, cadena_con_crl, caplog
+):
+    """Sin OCSP y con la CRL de 113 MB: se rechaza por tamaño (soft-fail), una vez por URL, sin leerla."""
+    sesion = _SesionFalsa(crl=_crl_enorme)
+    _usar_sesion(monkeypatch, sesion)
+    resultado, error, segundos = _validar_con_limite(
+        pdf_tres_firmas_con_crl, 30, permitir_red=True, raices_extra=[cadena_con_crl[2]]
+    )
+    assert error is None
+    _sin_revocacion_pero_integras(resultado)
+    assert segundos < 15
+    assert sorted(sesion.get_pedidas) == sorted([URL_CRL_1, URL_CRL_2])  # una vez por URL en todo el documento
+    assert all(r.leidos == 0 for r in sesion.respuestas)
+    assert "demasiado grande" in caplog.text
+
+
+def test_con_ocsp_la_revocacion_queda_consultada_sin_descargar_la_crl(
+    monkeypatch, pdf_tres_firmas_con_ocsp, cadena_con_ocsp
+):
+    sesion = _SesionFalsa(crl=_crl_enorme, ocsp=_respondedor_ocsp(cadena_con_ocsp))
+    _usar_sesion(monkeypatch, sesion)
+    resultado, error, segundos = _validar_con_limite(
+        pdf_tres_firmas_con_ocsp, 30, permitir_red=True, raices_extra=[cadena_con_ocsp["ca"]]
+    )
+    assert error is None
+    assert resultado is not None, "validar_pdf no terminó"
+    assert [f["estado"] for f in resultado] == ["valida"] * 3, [f["resumen"] for f in resultado]
+    assert [f["confianza"] for f in resultado] == ["confiable"] * 3
+    assert [f["revocacion"] for f in resultado] == ["consultada"] * 3
+    assert all("revocación" not in f["resumen"] for f in resultado)
+    assert sesion.get_pedidas == []  # la CRL no se pide si OCSP respondió
+    assert sesion.post_pedidas == [URL_OCSP]  # una consulta OCSP para las tres firmas del mismo certificado
+
+
+def test_certificado_revocado_por_ocsp_invalida_la_firma(monkeypatch, pdf_tres_firmas_con_ocsp, cadena_con_ocsp):
+    sesion = _SesionFalsa(crl=_crl_enorme, ocsp=_respondedor_ocsp(cadena_con_ocsp, revocado=True))
+    _usar_sesion(monkeypatch, sesion)
+    resultado = validacion.validar_pdf(pdf_tres_firmas_con_ocsp, permitir_red=True, raices_extra=[cadena_con_ocsp["ca"]])
+    assert [f["confianza"] for f in resultado] == ["revocado"] * 3
+    assert [f["estado"] for f in resultado] == ["invalida"] * 3
+    assert [f["revocacion"] for f in resultado] == ["consultada"] * 3
 
 
 # --- Avance: la interfaz muestra «Validando firma X de N» ----------------------

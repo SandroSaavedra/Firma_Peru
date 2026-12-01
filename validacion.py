@@ -22,9 +22,29 @@ Consultas en línea de revocación (CRL/OCSP):
     integridad, criptografía, confianza y modificaciones, y la revocación se
     informa como no consultada. Desde ahí el resto del documento se valida
     sin red, así una URL caída no se vuelve a pedir para cada firma.
-  - Tiempo acotado: ESPERA_POR_CONSULTA segundos por descarga (las CRL de
-    RENIEC son grandes; pyHanko usa 10) y LIMITE_EN_LINEA segundos de
-    validación en línea para todo el documento.
+  - Tiempo acotado: ESPERA_POR_CONSULTA segundos por descarga (pyHanko usa
+    10) y LIMITE_EN_LINEA segundos de validación en línea para todo el
+    documento.
+  - OCSP primero: RENIEC firma cada respuesta OCSP en el momento y la da por
+    válida 1 s (thisUpdate → nextUpdate), pero el instante de validación de
+    pyHanko se fija al crear el contexto, segundos antes (el análisis de
+    diferencias va primero). Sin más, pyHanko la descarta («OCSP response is
+    too recent») y recurre a la CRL. Por eso el contexto en línea acepta
+    respuestas emitidas después de ese instante (`retroactive_revinfo`): una
+    respuesta más nueva solo puede saber más, y una revocación que informe
+    se respeta igual.
+  - CRL con tope de tamaño (TAMANO_MAXIMO_CRL): la de «ECEP-RENIEC CA Class 2
+    II» ocupa más de 100 MB (2,9 millones de entradas). Se descarga en pocos
+    segundos, pero pyHanko la recorre dentro del bucle de asyncio, sin
+    ningún await: medido, 82 s con el bucle bloqueado (ningún límite de
+    tiempo puede actuar) y 5,5 GB de memoria con sus dos copias (crl y
+    crl2). Una CRL más grande que el tope no se descarga: es una falla de
+    descarga tolerada (soft-fail) y, si OCSP tampoco respondió, la
+    revocación se informa como no consultada.
+  - No se valida en otro hilo para que el límite de tiempo «corte» un bucle
+    bloqueado: un hilo de Python no se puede detener (seguiría ocupando CPU
+    y memoria) y compartiría los objetos de pyHanko con el reintento sin red.
+    Lo que se acota es el trabajo: el tamaño de las CRL.
 
 Cambios posteriores a una firma (análisis de diferencias de pyHanko):
   - La política predeterminada de pyHanko (DEFAULT_DIFF_POLICY) solo admite,
@@ -64,7 +84,8 @@ import functools
 import logging
 import time
 
-from asn1crypto import x509
+import aiohttp
+from asn1crypto import crl, pem, x509
 from pyhanko.pdf_utils import generic, misc
 from pyhanko.pdf_utils.reader import PdfFileReader, RawPdfPath
 from pyhanko.sign.diff_analysis import (
@@ -84,18 +105,25 @@ from pyhanko.sign.validation import async_validate_pdf_signature, async_validate
 from pyhanko.sign.validation.pdf_embedded import read_certification_data
 from pyhanko.sign.validation.settings import KeyUsageConstraints
 from pyhanko.sign.validation.status import SignatureCoverageLevel
-from pyhanko_certvalidator import ValidationContext
-from pyhanko_certvalidator.fetchers import OwnedFetcherBackend
+from pyhanko_certvalidator import ValidationContext, errors
+from pyhanko_certvalidator.fetchers import Fetchers, OwnedFetcherBackend
 from pyhanko_certvalidator.fetchers.aiohttp_fetchers import AIOHttpFetcherBackend
+from pyhanko_certvalidator.fetchers.aiohttp_fetchers.cert_fetch_client import AIOHttpCertificateFetcher
+from pyhanko_certvalidator.fetchers.aiohttp_fetchers.crl_client import AIOHttpCRLFetcher
+from pyhanko_certvalidator.fetchers.aiohttp_fetchers.ocsp_client import AIOHttpOCSPFetcher
+from pyhanko_certvalidator.fetchers.common_utils import FetchBudget, FetchKind
 
 logger = logging.getLogger(__name__)
 
 _USOS_DE_FIRMA = KeyUsageConstraints(key_usage={"non_repudiation", "digital_signature"})
 
-# Segundos por descarga de CRL/OCSP (las CRL de RENIEC son grandes; pyHanko usa 10).
+# Segundos por descarga de CRL/OCSP (pyHanko usa 10).
 ESPERA_POR_CONSULTA = 30
 # Segundos de validación en línea para todo el documento; después se valida sin red.
 LIMITE_EN_LINEA = 90
+# Bytes como máximo por CRL (~50.000 entradas, menos de 1 s y ~50 MB al recorrerla).
+TAMANO_MAXIMO_CRL = 2 * 1024 * 1024
+_TROZO_CRL = 64 * 1024
 # Segundos para esperar los hilos de DNS al cerrar el bucle (asyncio.run espera hasta 300).
 _ESPERA_AL_CERRAR = 2
 
@@ -231,14 +259,81 @@ def _certs_windows() -> tuple[tuple[x509.Certificate, ...], tuple[x509.Certifica
         return (), ()
 
 
+def _crl_demasiado_grande(url: str, tamano: str) -> errors.CRLFetchError:
+    logger.warning(
+        "CRL de %s descartada por demasiado grande (%s; máximo %d bytes): "
+        "la revocación se consulta por OCSP o queda como no consultada.",
+        url,
+        tamano,
+        TAMANO_MAXIMO_CRL,
+    )
+    return errors.CRLFetchError(f"La CRL de {url} es demasiado grande ({tamano}; máximo {TAMANO_MAXIMO_CRL} bytes).")
+
+
+async def _descargar_crl(url, *, user_agent, session, timeout):
+    """
+    Como `_grab_crl` de pyHanko, pero sin pasar de TAMANO_MAXIMO_CRL bytes: se
+    rechaza por `Content-Length` sin leer el cuerpo o, si el servidor no lo
+    informa, al pasar el tope mientras se lee. El rechazo, un tiempo vencido o
+    una respuesta ilegible son CRLFetchError (falla tolerada por soft-fail).
+    """
+    try:
+        logger.info("Pidiendo la CRL de %s…", url)
+        cabeceras = {"Accept": "application/pkix-crl", "User-Agent": user_agent}
+        async with session.get(
+            url=url, headers=cabeceras, timeout=aiohttp.ClientTimeout(total=timeout), raise_for_status=True
+        ) as respuesta:
+            if respuesta.content_length is not None and respuesta.content_length > TAMANO_MAXIMO_CRL:
+                raise _crl_demasiado_grande(url, f"{respuesta.content_length} bytes")
+            datos = bytearray()
+            async for trozo in respuesta.content.iter_chunked(_TROZO_CRL):
+                datos += trozo
+                if len(datos) > TAMANO_MAXIMO_CRL:
+                    raise _crl_demasiado_grande(url, f"más de {TAMANO_MAXIMO_CRL} bytes")
+        datos = bytes(datos)
+        if pem.detect(datos):
+            _, _, datos = pem.unarmor(datos)
+        return crl.CertificateList.load(datos)
+    except errors.CRLFetchError:
+        raise
+    except (ValueError, aiohttp.ClientError, asyncio.TimeoutError) as e:
+        raise errors.CRLFetchError(f"No se pudo descargar la CRL de {url}: {type(e).__name__} {e}") from e
+
+
+class _DescargadorCRL(AIOHttpCRLFetcher):
+    """El descargador de CRL de pyHanko (con su caché por URL) usando `_descargar_crl`."""
+
+    async def _single_fetch(self, url):
+        async def tarea():
+            self._charge(FetchKind.CRL)
+            return await _descargar_crl(
+                url, user_agent=self.user_agent, session=self.get_session(), timeout=self.per_request_timeout
+            )
+
+        return await self._post_fetch_task(url, tarea)
+
+
+class _Descargas(AIOHttpFetcherBackend):
+    """Los descargadores aiohttp de pyHanko, con `_DescargadorCRL` para las CRL."""
+
+    def get_fetchers(self) -> Fetchers:
+        presupuesto = FetchBudget(self.limits)
+        espera = self.per_request_timeout
+        return Fetchers(
+            ocsp_fetcher=AIOHttpOCSPFetcher(self.session, per_request_timeout=espera, budget=presupuesto),
+            crl_fetcher=_DescargadorCRL(self.session, per_request_timeout=espera, budget=presupuesto),
+            cert_fetcher=AIOHttpCertificateFetcher(self.session, per_request_timeout=espera, budget=presupuesto),
+        )
+
+
 def _contexto(permitir_red: bool, raices_extra) -> ValidationContext:
     raices, intermedios = _certs_windows()
     en_linea = {}
     if permitir_red:
         # «Owned»: `aclose()` del contexto cierra la sesión HTTP al terminar.
-        en_linea["fetcher_backend"] = OwnedFetcherBackend(
-            AIOHttpFetcherBackend(per_request_timeout=ESPERA_POR_CONSULTA)
-        )
+        en_linea["fetcher_backend"] = OwnedFetcherBackend(_Descargas(per_request_timeout=ESPERA_POR_CONSULTA))
+        # Respuestas OCSP/CRL emitidas después del instante de validación (RENIEC: OCSP válido 1 s).
+        en_linea["retroactive_revinfo"] = True
     return ValidationContext(
         trust_roots=list(raices) + list(raices_extra or ()),
         other_certs=list(intermedios),
