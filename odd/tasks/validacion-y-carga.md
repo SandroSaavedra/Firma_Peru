@@ -68,3 +68,7 @@ Two pre-existing bugs reported by the user on 2026-12-01, fixed on `fix/validaci
 
 ## Next step
 Parent: commit T1 and T2 separately; decide on a follow-up for the diff-analysis time with many signatures (progress or optimization).
+
+## Commits
+- T1 `db05ec4`, T2 `d7b884d` (parent spot check: `python -m pytest -q` -> `500 passed`; `node --check ui/app.js` OK).
+- Open follow-up: validating many signatures takes minutes (diff analysis, no progress shown); waiting for the user decision.
