@@ -565,15 +565,18 @@ class Api:
         """
         Archivo soltado sobre la ventana. Si pywebview entrega la ruta completa
         se usa (el PDF firmado queda junto al original). Si no, la interfaz lee
-        el archivo y lo envía como bytes (`abrir_bytes_*`); por eso aquí no se
-        avisa de nada cuando falta la ruta.
+        el archivo y lo envía como bytes (`abrir_bytes_*`).
+
+        Siempre se responde a la interfaz, también con [] cuando no hay rutas
+        de PDF: la interfaz espera esta respuesta para decidir entre la ruta y
+        los bytes, en lugar de adivinar con un temporizador.
         """
         archivos = (evento or {}).get("dataTransfer", {}).get("files", []) or []
         rutas = [f.get("pywebviewFullPath") for f in archivos if isinstance(f, dict) and f.get("pywebviewFullPath")]
         logger.info("Soltar: %d archivo(s) recibido(s), %d con pywebviewFullPath.", len(archivos), len(rutas))
         pdfs = [r for r in rutas if r.lower().endswith(".pdf")]
-        if self._ventana is None or not pdfs:
-            return  # la interfaz ya avisó si no es PDF, o usará la lectura por bytes
+        if self._ventana is None:
+            return
         self._ventana.evaluate_js(f"window.firmador && window.firmador.alSoltar({json.dumps(pdfs)})")
 
     # --- DNIe -------------------------------------------------------------
@@ -1699,12 +1702,24 @@ def _al_iniciar(ventana, api: Api):
     try:
         from webview.dom import DOMEventHandler
 
-        documento = ventana.dom.document
-        # stop_propagation=False: si se detiene aquí, el «drop» nunca llega a los
-        # listeners de `window` en app.js y el aviso de arrastre queda congelado.
-        documento.events.dragover += DOMEventHandler(lambda e: None, True, False, debounce=500)
-        documento.events.drop += DOMEventHandler(api._al_soltar, True, False)
-        logger.info("Arrastrar y soltar: controladores dragover/drop registrados en el documento.")
+        # pywebview serializa el evento completo antes de enviarlo a Python,
+        # incluidos `target` y `currentTarget` con todo su subárbol del DOM: en
+        # `document` es toda la interfaz (cientos de ms y MB de JSON en cada
+        # «drop», más con un documento abierto), y bloquea el hilo de la interfaz.
+        # Durante el arrastre la capa #capa-soltar cubre la ventana y recibe el
+        # «drop» (estilos.css), así se serializa solo la capa. Detiene la
+        # propagación para que el controlador de `document`, que queda para lo
+        # que se suelte fuera de la capa, no se ejecute también. Los listeners de
+        # app.js están en la fase de captura de `window` y corren antes.
+        capa = ventana.dom.get_element("#capa-soltar")
+        if capa is not None:
+            capa.events.dragover += DOMEventHandler(lambda e: None, True, True, debounce=500)
+            capa.events.drop += DOMEventHandler(api._al_soltar, True, True)
+        ventana.dom.document.events.drop += DOMEventHandler(api._al_soltar, True, False)
+        logger.info(
+            "Arrastrar y soltar: controladores registrados (capa de soltar: %s; documento: drop).",
+            "sí" if capa is not None else "no",
+        )
     except Exception:  # noqa: BLE001 - sin arrastrar y soltar sigue el botón «Abrir»
         logger.warning("Arrastrar y soltar no disponible", exc_info=True)
         ventana.evaluate_js("window.firmador && window.firmador.sinArrastrar()")

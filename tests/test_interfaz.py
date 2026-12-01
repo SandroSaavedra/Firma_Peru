@@ -2,8 +2,13 @@
 Comprobaciones estáticas de la interfaz (ui/index.html y ui/app.js): no se
 ejecuta JavaScript, solo se revisan los identificadores y los controles.
 """
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 UI = Path(__file__).resolve().parent.parent / "ui"
 
@@ -267,3 +272,200 @@ def test_resultado_por_partes_muestra_la_carpeta_y_abrir_carpeta():
     # En el lote, un documento dividido cuenta como uno, con su número de partes.
     resumen = _funcion(js, "function mostrarResumenLote(r)")
     assert "f.partes" in resumen and '"partes"' in resumen
+
+
+# --- arrastrar y soltar (se ejecuta en node con dobles) -------------------------
+#
+# Se toman de ui/app.js las secciones «indicador de carga» y «arrastrar y
+# soltar» tal cual y se ejecutan en node con un reloj simulado, una ventana
+# falsa y `llamar` registrado: así se comprueba el orden real entre el «drop»
+# de JavaScript y la respuesta de Python (window.firmador.alSoltar).
+
+NODE = shutil.which("node")
+
+
+def _seccion(js: str, desde: str, hasta: str) -> str:
+    inicio = js.index(f"// {'-' * 64} {desde}")
+    return js[inicio : js.index(f"// {'-' * 64} {hasta}", inicio)]
+
+
+_DOBLES_SOLTAR = r"""
+let reloj = 0;
+const temporizadores = [];
+function setTimeout(fn, ms = 0) {
+  const t = { fn, en: reloj + ms, id: temporizadores.length + 1, vivo: true };
+  temporizadores.push(t);
+  return t.id;
+}
+function clearTimeout(id) {
+  const t = temporizadores.find((x) => x.id === id);
+  if (t) t.vivo = false;
+}
+const vaciar = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+async function avanzar(ms) {
+  const fin = reloj + ms;
+  for (;;) {
+    const t = temporizadores.filter((x) => x.vivo && x.en <= fin).sort((a, b) => a.en - b.en || a.id - b.id)[0];
+    if (!t) break;
+    reloj = t.en;
+    t.vivo = false;
+    t.fn();
+    await vaciar();
+  }
+  reloj = fin;
+  await vaciar();
+}
+let registro = [];
+const estado = { firmando: false, carga: 0, sinArrastrar: false, info: null };
+const clases = new Set();
+const el = {
+  app: { classList: { add: (c) => clases.add(c), remove: (c) => clases.delete(c) } },
+  cargador: { hidden: true },
+  cargadorTexto: { textContent: "" },
+  cargadorProgreso: { hidden: true },
+  cargadorBarra: { style: {} },
+};
+const TAM_SUBIDA = 512 * 1024;
+function aviso(texto) { registro.push(["aviso", texto]); }
+function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
+function mostrarVista(v) { registro.push(["vista", v]); }
+function bytesABase64() { return "QQ=="; }
+function progresoLote() {}
+async function llamar(metodo, ...args) {
+  registro.push(["llamar", metodo, reloj]);
+  if (metodo === "abrir_bytes_inicio") return { ok: true, token: "t" };
+  if (metodo === "abrir_bytes_fin") return { ok: true, id: "1", nombre: "a.pdf" };
+  if (metodo === "agregar_rutas") return { ok: true, cola: [], agregados: [], duplicados: [] };
+  return { ok: true };
+}
+async function abrirRuta(ruta) { registro.push(["abrirRuta", ruta, reloj]); estado.carga++; }
+async function cargarDocumento(r) { registro.push(["cargarDocumento", r.nombre, reloj]); estado.carga++; }
+async function despuesDeAgregar() { registro.push(["despuesDeAgregar"]); }
+const oyentes = {};
+const window = { addEventListener: (tipo, fn) => { oyentes[tipo] = fn; } };
+"""
+
+_ESCENARIOS_SOLTAR = r"""
+iniciarArrastrarSoltar();
+function soltar(nombres) {
+  const files = nombres.map((name) => ({ name, arrayBuffer: async () => new ArrayBuffer(4) }));
+  oyentes.dragenter({ dataTransfer: { types: ["Files"] } });
+  oyentes.drop({ preventDefault() {}, dataTransfer: { files, types: ["Files"] } });
+  return { capa: clases.has("arrastrando"), cargadorVisible: !el.cargador.hidden };
+}
+const usos = (metodo) => registro.filter((r) => r[0] === "llamar" && r[1] === metodo);
+async function escenario(preparar) {
+  registro = [];
+  reloj = 0;
+  temporizadores.length = 0;
+  soltado = null;
+  subiendo = false;
+  estado.sinArrastrar = false;
+  el.cargador.hidden = true;
+  clases.clear();
+  return preparar();
+}
+(async () => {
+  const salida = {};
+  // Python tarda más que la espera original (pywebview serializa el evento antes de enviarlo).
+  salida.ruta_tardia = await escenario(async () => {
+    const alSoltar = soltar(["a.pdf"]);
+    await avanzar(1500);
+    window.firmador.alSoltar(["C:\\x\\a.pdf"]);
+    await vaciar();
+    return { ...alSoltar, abrirRuta: registro.filter((r) => r[0] === "abrirRuta").map((r) => r[1]), bytes: usos("abrir_bytes_inicio").length };
+  });
+  // Python responde que no hay ruta: se lee por bytes enseguida.
+  salida.sin_ruta = await escenario(async () => {
+    soltar(["a.pdf"]);
+    await avanzar(0);
+    window.firmador.alSoltar([]);
+    await vaciar();
+    const inicio = usos("abrir_bytes_inicio");
+    return { bytes: inicio.length, en: inicio.length ? inicio[0][2] : null, fin: usos("abrir_bytes_fin").length };
+  });
+  // Python nunca responde: se lee por bytes al vencer la espera de seguridad.
+  salida.sin_respuesta = await escenario(async () => {
+    soltar(["a.pdf"]);
+    await avanzar(30000);
+    return { bytes: usos("abrir_bytes_inicio").length, cargarDocumento: registro.filter((r) => r[0] === "cargarDocumento").length };
+  });
+  // Sin controlador de pywebview (sinArrastrar) no se espera nada.
+  salida.sin_arrastrar = await escenario(async () => {
+    estado.sinArrastrar = true;
+    soltar(["a.pdf"]);
+    await avanzar(0);
+    const inicio = usos("abrir_bytes_inicio");
+    return { bytes: inicio.length, en: inicio.length ? inicio[0][2] : null };
+  });
+  // Llega la ruta mientras se firma: no se abre nada y el indicador se cierra.
+  salida.ocupado = await escenario(async () => {
+    soltar(["a.pdf"]);
+    estado.firmando = true;
+    window.firmador.alSoltar(["C:\\x\\a.pdf"]);
+    await vaciar();
+    estado.firmando = false;
+    return { cargadorVisible: !el.cargador.hidden, abrirRuta: registro.filter((r) => r[0] === "abrirRuta").length };
+  });
+  process.stdout.write(JSON.stringify(salida));
+})();
+"""
+
+
+@pytest.fixture(scope="module")
+def soltar_en_node():
+    if NODE is None:
+        pytest.skip("Node.js no está en el PATH")
+    js = _js()
+    espera = re.search(r"const ESPERA_RUTA_SOLTAR = [^\n]*", js).group(0)
+    script = "\n".join(
+        [
+            _DOBLES_SOLTAR,
+            espera,
+            _seccion(js, "indicador de carga", "documento"),
+            _seccion(js, "arrastrar y soltar", "atajos"),
+            _ESCENARIOS_SOLTAR,
+        ]
+    )
+    proceso = subprocess.run([NODE, "-"], input=script, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert proceso.returncode == 0, proceso.stderr
+    return json.loads(proceso.stdout)
+
+
+def test_soltar_quita_la_capa_y_muestra_el_indicador_enseguida(soltar_en_node):
+    r = soltar_en_node["ruta_tardia"]
+    assert r["capa"] is False
+    assert r["cargadorVisible"] is True  # sin el retraso de 150 ms: antes de esperar la ruta
+
+
+def test_soltar_usa_la_ruta_de_python_aunque_llegue_tarde(soltar_en_node):
+    r = soltar_en_node["ruta_tardia"]
+    assert r["abrirRuta"] == ["C:\\x\\a.pdf"]
+    assert r["bytes"] == 0
+
+
+def test_soltar_sin_ruta_lee_por_bytes_sin_esperar(soltar_en_node):
+    r = soltar_en_node["sin_ruta"]
+    assert r["bytes"] == 1 and r["en"] == 0 and r["fin"] == 1
+
+
+def test_soltar_sin_respuesta_de_python_lee_por_bytes_tras_la_espera(soltar_en_node):
+    r = soltar_en_node["sin_respuesta"]
+    assert r["bytes"] == 1 and r["cargarDocumento"] == 1
+
+
+def test_soltar_sin_controlador_de_pywebview_no_espera(soltar_en_node):
+    r = soltar_en_node["sin_arrastrar"]
+    assert r["bytes"] == 1 and r["en"] == 0
+
+
+def test_soltar_mientras_se_firma_cierra_el_indicador(soltar_en_node):
+    r = soltar_en_node["ocupado"]
+    assert r["abrirRuta"] == 0 and r["cargadorVisible"] is False
+
+
+def test_la_capa_de_soltar_recibe_el_drop_durante_el_arrastre():
+    """La capa cubre la ventana al arrastrar: el «drop» cae en ella (pywebview escucha ahí)."""
+    css = (UI / "estilos.css").read_text(encoding="utf-8")
+    regla = re.search(r"\.app\.arrastrando \.capa-soltar \{([^}]*)\}", css)
+    assert regla and "pointer-events: auto" in regla.group(1)

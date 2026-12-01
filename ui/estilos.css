@@ -572,7 +572,9 @@ kbd { font: 600 11px var(--fuente); background: var(--superficie); border: 1px s
   position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; pointer-events: none;
   background: color-mix(in srgb, var(--acento) 14%, transparent); opacity: 0; transition: opacity .12s;
 }
-.app.arrastrando .capa-soltar { opacity: 1; }
+/* Durante el arrastre la capa recibe el «drop»: pywebview lo escucha aquí y serializa
+   solo esta capa, no toda la interfaz (ver _al_iniciar en app.py). */
+.app.arrastrando .capa-soltar { opacity: 1; pointer-events: auto; }
 .capa-soltar-caja {
   display: flex; align-items: center; gap: 12px; padding: 18px 26px; border-radius: 14px;
   background: var(--superficie); border: 2px dashed var(--acento); color: var(--acento); font-weight: 700; font-size: 16px; box-shadow: var(--sombra-2);

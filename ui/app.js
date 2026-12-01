@@ -53,7 +53,9 @@ const TAM_MINIMO = 3; // pt
 const ANCHO_A4 = 595; // pt
 const PASOS_ZOOM = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 const MARGEN_VISOR = 56;
-const ESPERA_RUTA_SOLTAR = 1200; // ms que se espera la ruta de Python antes de leer el archivo en JS
+// ms de seguridad: si Python no responde a un «drop» (siempre responde, con o sin
+// rutas), se lee el archivo en JS. Cuenta desde que termina el evento «drop».
+const ESPERA_RUTA_SOLTAR = 4000;
 const TAM_SUBIDA = 512 * 1024; // bytes por fragmento al enviar un PDF arrastrado a Python
 
 const $ = (id) => document.getElementById(id);
@@ -356,12 +358,19 @@ async function consultarDnie() {
 
 // Se muestra tras un breve retraso para que los PDF pequeños no parpadeen.
 // `fraccion` (0..1) muestra la barra de progreso; null la oculta.
+// `inmediato`: sin retraso (al soltar un archivo, para que se vea en el primer pintado).
 let temporizadorCarga = null;
 
-function mostrarCarga(texto, fraccion = null) {
+function mostrarCarga(texto, fraccion = null, inmediato = false) {
   el.cargadorTexto.textContent = texto;
   el.cargadorProgreso.hidden = fraccion === null;
   if (fraccion !== null) el.cargadorBarra.style.width = `${Math.round(Math.min(1, Math.max(0, fraccion)) * 100)}%`;
+  if (inmediato) {
+    clearTimeout(temporizadorCarga);
+    temporizadorCarga = null;
+    el.cargador.hidden = false;
+    return;
+  }
   if (!el.cargador.hidden || temporizadorCarga) return;
   temporizadorCarga = setTimeout(() => {
     temporizadorCarga = null;
@@ -2110,9 +2119,17 @@ function mostrarValidacion(r) {
 
 // ---------------------------------------------------------------- arrastrar y soltar
 
-// Cada «drop» pasa por: "esperando" (las rutas de Python) -> "ruta" (llegaron:
-// se abren o agregan por ruta) o "bytes" (no llegaron: cada File se lee en JS y
-// se envía a Python). Así el mismo archivo nunca se abre dos veces.
+// Cada «drop» pasa por: "esperando" (la respuesta de Python) -> "ruta" (Python
+// respondió: lo que tiene ruta se abre o agrega por ruta y el resto se lee por
+// bytes) o "bytes" (Python no respondió a tiempo: cada File se lee en JS y se
+// envía a Python). Así el mismo archivo nunca se abre dos veces.
+//
+// Python responde a cada «drop» con window.firmador.alSoltar(rutas), también
+// con [] si pywebview no dio ninguna ruta. No basta un temporizador corto:
+// pywebview serializa el evento completo en este mismo «drop» (bloquea el hilo
+// de la interfaz) y solo después lo envía a Python, así que un temporizador
+// armado al soltar podía vencer antes de que llegara la ruta, y el PDF se abría
+// por bytes (lento con documentos grandes) aunque Python tuviera la ruta.
 let soltado = null; // { fase, temporizador, archivos }
 let subiendo = false;
 
@@ -2137,12 +2154,26 @@ function soltarArchivo(e) {
     aviso(`Se omitieron ${plural(archivos.length - pdfs.length, "archivo que no es PDF", "archivos que no son PDF")}.`);
   }
   const actual = { fase: "esperando", temporizador: null, archivos: pdfs };
-  actual.temporizador = setTimeout(() => {
-    if (soltado !== actual || actual.fase !== "esperando") return;
-    actual.fase = "bytes";
-    abrirArchivosSoltados(pdfs);
-  }, ESPERA_RUTA_SOLTAR);
   soltado = actual;
+  // El indicador se ve desde el primer pintado tras soltar (la capa ya se quitó)
+  // y sigue mientras llega la ruta, se lee el archivo y Python lo analiza.
+  mostrarVista("firmar");
+  mostrarCarga(pdfs.length === 1 ? `Abriendo «${pdfs[0].name}»…` : `Abriendo ${pdfs.length} documentos…`, null, true);
+  if (estado.sinArrastrar) {
+    leerSoltadoPorBytes(actual); // pywebview no entrega rutas: no hay nada que esperar
+    return;
+  }
+  // La espera empieza cuando termina el «drop» (y la serialización de pywebview).
+  setTimeout(() => {
+    if (soltado !== actual || actual.fase !== "esperando") return;
+    actual.temporizador = setTimeout(() => leerSoltadoPorBytes(actual), ESPERA_RUTA_SOLTAR);
+  }, 0);
+}
+
+function leerSoltadoPorBytes(actual) {
+  if (soltado !== actual || actual.fase !== "esperando") return;
+  actual.fase = "bytes";
+  agregarSoltados([], actual.archivos);
 }
 
 // Envía un File a Python por fragmentos. `abrir`: abrirlo (uno solo) o solo agregarlo a la cola.
@@ -2207,18 +2238,28 @@ async function abrirArchivosSoltados(archivos) {
 }
 
 // Rutas soltadas (de pywebview) y, si hubo Files sin ruta, esos por bytes.
+// Cierra el indicador si al final no se llegó a cargar ningún documento.
 async function agregarSoltados(rutas, archivosSinRuta) {
-  if (rutas.length === 1 && !archivosSinRuta.length) {
-    await abrirRuta(rutas[0]);
-    return;
+  const cargaAntesDeSoltar = estado.carga;
+  try {
+    if (!rutas.length) {
+      await abrirArchivosSoltados(archivosSinRuta);
+      return;
+    }
+    if (rutas.length === 1 && !archivosSinRuta.length) {
+      await abrirRuta(rutas[0]);
+      return;
+    }
+    const r = await llamar("agregar_rutas", rutas);
+    if (!r.ok) {
+      aviso(r.mensaje, true);
+      return;
+    }
+    await despuesDeAgregar(r);
+    if (archivosSinRuta.length) await abrirArchivosSoltados(archivosSinRuta);
+  } finally {
+    if (estado.carga === cargaAntesDeSoltar) ocultarCarga();
   }
-  const r = await llamar("agregar_rutas", rutas);
-  if (!r.ok) {
-    aviso(r.mensaje, true);
-    return;
-  }
-  await despuesDeAgregar(r);
-  if (archivosSinRuta.length) await abrirArchivosSoltados(archivosSinRuta);
 }
 
 function iniciarArrastrarSoltar() {
@@ -2275,7 +2316,8 @@ function iniciarArrastrarSoltar() {
 }
 
 window.firmador = {
-  // Python entrega las rutas completas de los PDF soltados (una o varias).
+  // Python responde a cada «drop» con las rutas completas de los PDF soltados
+  // (una, varias o ninguna: [] si pywebview no dio rutas).
   alSoltar: (rutas) => {
     rutas = (Array.isArray(rutas) ? rutas : [rutas]).filter(Boolean);
     let sinRuta = [];
@@ -2286,7 +2328,11 @@ window.firmador = {
       const conRuta = new Set(rutas.map(nombreDeRuta));
       sinRuta = soltado.archivos.filter((a) => !conRuta.has(a.name.toLowerCase()));
     }
-    if (estado.firmando || subiendo || !rutas.length) return;
+    if (!rutas.length && !sinRuta.length) return;
+    if (estado.firmando || subiendo) {
+      ocultarCarga();
+      return;
+    }
     mostrarVista("firmar");
     agregarSoltados(rutas, sinRuta);
   },
