@@ -7,6 +7,25 @@ confianza en el certificado usando como raíces el almacén ROOT de Windows.
 La revocación se consulta en modo "soft-fail": si no hay red, no se marca la
 firma como inválida solo por eso.
 
+Consultas en línea de revocación (CRL/OCSP):
+  - Todas las firmas de un documento se validan en UN solo bucle de asyncio.
+    pyHanko (`validate_pdf_signature`) abre un `asyncio.run` por firma, pero
+    los descargadores del contexto guardan, por URL, el evento asyncio de la
+    descarga en curso; si una descarga se cancela al cerrar ese bucle (por
+    ejemplo, cuando otra URL venció el tiempo), su evento queda registrado y
+    nunca se marca: la firma siguiente que pide esa URL espera para siempre o
+    falla con «bound to a different event loop».
+  - pyHanko solo tolera (soft-fail) los errores de descarga que convierte en
+    CRLFetchError/OCSPFetchError; un `asyncio.TimeoutError` al leer la
+    respuesta se escapa. Aquí cualquier falla de la validación en línea se
+    reintenta sin red: si así funciona, la firma conserva sus resultados de
+    integridad, criptografía, confianza y modificaciones, y la revocación se
+    informa como no consultada. Desde ahí el resto del documento se valida
+    sin red, así una URL caída no se vuelve a pedir para cada firma.
+  - Tiempo acotado: ESPERA_POR_CONSULTA segundos por descarga (las CRL de
+    RENIEC son grandes; pyHanko usa 10) y LIMITE_EN_LINEA segundos de
+    validación en línea para todo el documento.
+
 Cambios posteriores a una firma (análisis de diferencias de pyHanko):
   - La política predeterminada de pyHanko (DEFAULT_DIFF_POLICY) solo admite,
     en una página, anotaciones nuevas que sean widgets de campos de firma
@@ -40,8 +59,10 @@ Cambios posteriores a una firma (análisis de diferencias de pyHanko):
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
+import time
 
 from asn1crypto import x509
 from pyhanko.pdf_utils import generic, misc
@@ -59,15 +80,24 @@ from pyhanko.sign.diff_analysis import (
 )
 from pyhanko.sign.diff_analysis.commons import compare_dicts
 from pyhanko.sign.diff_analysis.rules_api import RelativeContext
-from pyhanko.sign.validation import validate_pdf_signature, validate_pdf_timestamp
+from pyhanko.sign.validation import async_validate_pdf_signature, async_validate_pdf_timestamp
 from pyhanko.sign.validation.pdf_embedded import read_certification_data
 from pyhanko.sign.validation.settings import KeyUsageConstraints
 from pyhanko.sign.validation.status import SignatureCoverageLevel
 from pyhanko_certvalidator import ValidationContext
+from pyhanko_certvalidator.fetchers import OwnedFetcherBackend
+from pyhanko_certvalidator.fetchers.aiohttp_fetchers import AIOHttpFetcherBackend
 
 logger = logging.getLogger(__name__)
 
 _USOS_DE_FIRMA = KeyUsageConstraints(key_usage={"non_repudiation", "digital_signature"})
+
+# Segundos por descarga de CRL/OCSP (las CRL de RENIEC son grandes; pyHanko usa 10).
+ESPERA_POR_CONSULTA = 30
+# Segundos de validación en línea para todo el documento; después se valida sin red.
+LIMITE_EN_LINEA = 90
+# Segundos para esperar los hilos de DNS al cerrar el bucle (asyncio.run espera hasta 300).
+_ESPERA_AL_CERRAR = 2
 
 
 def _referencias(arreglo) -> list:
@@ -203,11 +233,18 @@ def _certs_windows() -> tuple[tuple[x509.Certificate, ...], tuple[x509.Certifica
 
 def _contexto(permitir_red: bool, raices_extra) -> ValidationContext:
     raices, intermedios = _certs_windows()
+    en_linea = {}
+    if permitir_red:
+        # «Owned»: `aclose()` del contexto cierra la sesión HTTP al terminar.
+        en_linea["fetcher_backend"] = OwnedFetcherBackend(
+            AIOHttpFetcherBackend(per_request_timeout=ESPERA_POR_CONSULTA)
+        )
     return ValidationContext(
         trust_roots=list(raices) + list(raices_extra or ()),
         other_certs=list(intermedios),
         allow_fetching=permitir_red,
         revocation_mode="soft-fail",
+        **en_linea,
     )
 
 
@@ -259,6 +296,11 @@ def _resumen(d: dict) -> str:
         partes.append("El documento no cambió después de firmar.")
     if d["confianza"] == "confiable":
         partes.append("El certificado es de confianza.")
+        if d["revocacion"] == "no_consultada":
+            partes.append(
+                "No se pudo consultar en línea la revocación del certificado "
+                "(sin conexión o sin respuesta a tiempo); por eso no se marca como inválida."
+            )
     elif d["confianza"] == "revocado":
         partes.append("El certificado está REVOCADO.")
     else:
@@ -279,13 +321,24 @@ def _estado_general(d: dict) -> str:
     return "valida"
 
 
-def _describir(emb, contexto, politica) -> dict:
-    es_sello_tiempo = emb.sig_object_type == "/DocTimeStamp"
-    if es_sello_tiempo:
-        estado = validate_pdf_timestamp(emb, validation_context=contexto, diff_policy=politica)
-    else:
-        estado = validate_pdf_signature(emb, contexto, diff_policy=politica, key_usage_settings=_USOS_DE_FIRMA)
+async def _estado_de(emb, contexto, politica):
+    """Estado de pyHanko. Reusa el análisis de diferencias si ya se hizo (es lo más lento)."""
+    saltar_diferencias = getattr(emb, "diff_result", None) is not None
+    if emb.sig_object_type == "/DocTimeStamp":
+        return await async_validate_pdf_timestamp(
+            emb, validation_context=contexto, diff_policy=politica, skip_diff=saltar_diferencias
+        )
+    return await async_validate_pdf_signature(
+        emb,
+        contexto,
+        diff_policy=politica,
+        key_usage_settings=_USOS_DE_FIRMA,
+        skip_diff=saltar_diferencias,
+    )
 
+
+def _describir(emb, estado, revocacion_consultada: bool) -> dict:
+    es_sello_tiempo = emb.sig_object_type == "/DocTimeStamp"
     cobertura, cubre_todo = _cobertura(estado)
     cert = estado.signing_cert
     sello = getattr(estado, "timestamp_validity", None)
@@ -317,6 +370,8 @@ def _describir(emb, contexto, politica) -> dict:
         "nivel_modificacion": getattr(getattr(estado, "modification_level", None), "name", None),
         "docmdp_ok": getattr(estado, "docmdp_ok", None),
         "confianza": confianza,
+        # Solo cuenta como consultada si se llegó a confiar (o a ver revocado) el certificado.
+        "revocacion": "consultada" if revocacion_consultada and confianza != "no_confiable" else "no_consultada",
         "subfilter": str(emb.sig_object.get("/SubFilter", "")),
         "error": None,
     }
@@ -341,6 +396,7 @@ def _con_error(emb, error: Exception) -> dict:
         "nivel_modificacion": None,
         "docmdp_ok": None,
         "confianza": "no_confiable",
+        "revocacion": "no_consultada",
         "subfilter": "",
         "modificaciones": "desconocidas",
         "estado": "invalida",
@@ -349,10 +405,97 @@ def _con_error(emb, error: Exception) -> dict:
     }
 
 
+class _Validador:
+    """
+    Valida las firmas de un documento, en orden, dentro de un solo bucle de
+    asyncio. Usa el contexto en línea mientras funcione y quede tiempo
+    (LIMITE_EN_LINEA); ante cualquier falla en línea reintenta la firma sin
+    red y, si así se valida, sigue sin red con el resto del documento.
+    """
+
+    def __init__(self, politica, permitir_red: bool, raices_extra):
+        self.politica = politica
+        self.sin_red = _contexto(False, raices_extra)
+        self.en_linea = _contexto(True, raices_extra) if permitir_red else None
+        self.limite = time.monotonic() + LIMITE_EN_LINEA
+
+    def _tiempo_en_linea(self) -> float | None:
+        """Segundos que quedan para validar en línea, o None si ya se valida sin red."""
+        if not self.en_linea_activa:
+            return None
+        restante = self.limite - time.monotonic()
+        if restante <= 0:
+            self._dejar_la_red(f"se agotaron los {LIMITE_EN_LINEA} s de consultas en línea")
+            return None
+        return restante
+
+    def _dejar_la_red(self, motivo: str) -> None:
+        logger.warning("Revocación en línea desactivada para el resto del documento: %s", motivo)
+        self.en_linea_activa = False
+
+    async def validar(self, firmas) -> list[dict]:
+        self.en_linea_activa = self.en_linea is not None
+        try:
+            return [await self._una(emb) for emb in firmas]
+        finally:
+            if self.en_linea is not None:
+                await self.en_linea.aclose()
+
+    async def _una(self, emb) -> dict:
+        nombre = getattr(emb, "field_name", "?")
+        falla_en_linea = None
+        restante = self._tiempo_en_linea()
+        if restante is not None:
+            avisos = len(self.en_linea.soft_fail_exceptions)
+            try:
+                estado = await asyncio.wait_for(_estado_de(emb, self.en_linea, self.politica), restante)
+            except Exception as e:  # noqa: BLE001 - incluye TimeoutError: se reintenta sin red
+                falla_en_linea = e
+            else:
+                # soft-fail: pyHanko tolera algunas descargas fallidas y solo las anota.
+                consultada = len(self.en_linea.soft_fail_exceptions) == avisos
+                return _describir(emb, estado, revocacion_consultada=consultada)
+        try:
+            estado = await _estado_de(emb, self.sin_red, self.politica)
+        except Exception as e:  # noqa: BLE001 - una firma rota no debe ocultar las demás
+            logger.exception("Error al validar la firma %s", nombre)
+            return _con_error(emb, e)
+        if falla_en_linea is not None:
+            # Sin red sí se validó: la falla era de la consulta en línea.
+            self._dejar_la_red(
+                f"la firma {nombre} falló en línea ({type(falla_en_linea).__name__}: {falla_en_linea}) "
+                "y sin red se validó bien"
+            )
+        return _describir(emb, estado, revocacion_consultada=False)
+
+
+def _ejecutar(corrutina):
+    """
+    Como `asyncio.run`, pero sin esperar hasta 300 s a los hilos de DNS que
+    sigan colgados al cerrar (una consulta abandonada no debe frenar el
+    resultado).
+    """
+    bucle = asyncio.new_event_loop()
+    try:
+        return bucle.run_until_complete(corrutina)
+    finally:
+        try:
+            pendientes = asyncio.all_tasks(bucle)
+            for tarea in pendientes:
+                tarea.cancel()
+            if pendientes:
+                bucle.run_until_complete(asyncio.gather(*pendientes, return_exceptions=True))
+            bucle.run_until_complete(bucle.shutdown_asyncgens())
+            bucle.run_until_complete(bucle.shutdown_default_executor(_ESPERA_AL_CERRAR))
+        finally:
+            bucle.close()
+
+
 def validar_pdf(ruta, permitir_red: bool = True, raices_extra=None) -> list[dict]:
     """
     Valida cada firma embebida. Devuelve [] si el PDF no tiene firmas.
     `permitir_red=False` evita consultas OCSP/CRL (útil sin conexión y en pruebas).
+    Cada firma informa `revocacion`: "consultada" o "no_consultada".
     """
     with open(ruta, "rb") as f:
         reader = PdfFileReader(f, strict=False)
@@ -361,13 +504,5 @@ def validar_pdf(ruta, permitir_red: bool = True, raices_extra=None) -> list[dict
         firmas = reader.embedded_signatures
         if not firmas:
             return []
-        contexto = _contexto(permitir_red, raices_extra)
-        politica = politica_de_cambios(reader)
-        resultado = []
-        for emb in firmas:
-            try:
-                resultado.append(_describir(emb, contexto, politica))
-            except Exception as e:  # noqa: BLE001 - una firma rota no debe ocultar las demás
-                logger.exception("Error al validar la firma %s", getattr(emb, "field_name", "?"))
-                resultado.append(_con_error(emb, e))
-        return resultado
+        validador = _Validador(politica_de_cambios(reader), permitir_red, raices_extra)
+        return _ejecutar(validador.validar(firmas))
