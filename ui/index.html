@@ -101,6 +101,10 @@
             </label>
             <button class="btn-icono" id="btn-pag-sig" type="button" aria-label="Página siguiente" title="Página siguiente (Av Pág)"><svg class="ic"><use href="#i-der"/></svg></button>
           </div>
+          <label class="motivo-pagina" id="motivo-pagina" hidden>
+            <span class="motivo-pagina-texto">Motivo de esta página</span>
+            <select id="sel-motivo-pagina" disabled></select>
+          </label>
           <div class="grupo">
             <button class="btn-icono" id="btn-zoom-menos" type="button" aria-label="Reducir" title="Reducir (Ctrl+-)"><svg class="ic"><use href="#i-menos"/></svg></button>
             <output class="zoom-valor" id="zoom-valor" aria-live="polite">100 %</output>
@@ -215,7 +219,7 @@
         <div class="campo">
           <label class="etiqueta" for="sel-motivo">Motivo</label>
           <select id="sel-motivo"></select>
-          <p class="ayuda">Aparece en el sello y queda registrado en la firma.</p>
+          <p class="ayuda">Aparece en el sello y queda registrado en la firma. Para que una página lleve otro motivo, elíjalo en «Motivo de esta página», sobre la vista previa.</p>
         </div>
 
         <div class="campo">

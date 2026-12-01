@@ -23,7 +23,7 @@ In `cada_pagina` each page is its own digital signature, so a per-page reason is
 ## Tasks
 - [x] T1 Core `motivos_paginas` in `firma_pdf.py` (validation, per-page stamp text and `/Reason`, split documents) + tests. Route: delegated writer (trigger: preparation reading of the signing pipeline + 2 non-trivial files).
 - [x] T2 `app.py` accepts `motivos_paginas` (single and batch) + tests. Route: delegated writer (same worker as T1 when practical; trigger: preparation reading).
-- [ ] T3 UI "Motivo de esta página" in `ui/` + UI tests. Route: delegated writer (trigger: 2+ non-trivial files, preparation reading).
+- [x] T3 UI "Motivo de esta página" in `ui/` + UI tests. Route: delegated writer (trigger: 2+ non-trivial files, preparation reading).
 - [ ] T4 User manual sections 6.1 and 11. Route: inline (passive documentation).
 
 ## Acceptance criteria
@@ -49,5 +49,14 @@ In `cada_pagina` each page is its own digital signature, so a per-page reason is
   - GREEN: `python -m pytest -q` → `505 passed in 21.87s`.
   - Stamp text is checked by flattening the page with pdfium (`FPDFPage_Flatten`) and extracting its text (`texto_del_sello` in `tests/test_firma_por_pagina.py`).
 
+  - Commit `ff71ea7` (parent spot check: `python -m pytest -q` → `505 passed`). Running count: 379 authored lines.
+  - App-level choice: invalid per-page entries from the UI fall back to the panel reason (same as positions); the core still rejects them.
+
+- T3 (delegated writer; uncommitted, the parent commits). Files: `ui/app.js`, `ui/index.html`, `ui/estilos.css`, `tests/test_interfaz.py`.
+  - Approach: copies the per-page position pattern. `ajuste.motivosPaginas[indice]` (via `ajusteEditable()`), `tieneMotivosPaginas`, `motivosPaginasParaPython`; `ajusteVacio` now counts per-page reasons, so `limpiarAjuste`, «Página actual» and `aplicarPosicionATodos` no longer drop an ajuste that still holds reasons. Control `#motivo-pagina`/`#sel-motivo-pagina` («Motivo de esta página») in the preview bar between page navigation and zoom, visible only with a document open and `cada_pagina`, disabled without a queued document or while signing; options are `estado.motivos[estado.tipo]`; highlighted (`.propio`) when the page has its own reason. Choosing the panel reason removes the entry. `motivoDePagina(n)` feeds the preview stamp (`textoSello`) and the control; `actualizarControles` refreshes both on navigation. Panel change (`cambiarMotivoDelPanel`) keeps own reasons and drops entries equal to the new panel reason in every document; a type change drops all (`depurarMotivosPaginas(true)`). Queue mark «motivo propio»; thumbnail mark (small square, `.motivo-propio`) next to the position dot. Sending: `firmar` → `motivos_paginas` (only with `cada_pagina`, else `{}`); `ajustesParaPython` → `ajustes[id].motivos_paginas`. Logs: page number and counts only, never the reason text.
+  - RED (observed, 7 failed in `tests/test_interfaz.py`): `test_control_motivo_de_esta_pagina_esta_en_la_barra_de_la_vista_previa`, `test_el_control_ofrece_la_lista_del_tipo_y_solo_con_cada_pagina`, `test_la_vista_previa_muestra_el_motivo_de_la_pagina_a_la_vista`, `test_motivos_por_pagina_se_envian_a_python_en_ambas_firmas`, `test_la_cola_marca_los_documentos_con_motivo_propio`, `test_cambiar_el_tipo_quita_los_motivos_por_pagina`, `test_motivos_por_pagina_se_guardan_conservan_y_quitan_como_corresponde`. The last one is behavioural: node runs the state functions extracted from `ui/app.js` with DOM stubs (store, back to panel, «Aplicar a todos los documentos» keeps reasons, panel change drops equal ones, type change drops all, batch payload, logs without reason text). The others are static checks in the existing style. One static regex was too strict after GREEN (did not cross a newline) and was fixed in the test, not the code.
+  - GREEN: `python -m pytest -q` → `512 passed in 21.49s`; `node --check ui/app.js` → OK.
+  - Manual check pending (the app must be opened): the control fits the preview bar at full width and below 1100 px (label becomes screen-reader only); changing the reason on page 3 updates the stamp text, the thumbnail square and the queue mark; navigating shows each page's reason; signing produces page 3 with the chosen `/Reason`.
+
 ## Next step
-Parent commits T1+T2, then T3 (UI).
+Parent commits T3, then T4 (manual sections 6.1 and 11).

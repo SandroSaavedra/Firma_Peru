@@ -86,6 +86,7 @@ const el = {
   txtTipoAyuda: $("txt-tipo-ayuda"), campoLogo: $("campo-logo"),
   campoImagenVb: $("campo-imagen-vb"),
   selMotivo: $("sel-motivo"), txtLugar: $("txt-lugar"),
+  motivoPagina: $("motivo-pagina"), selMotivoPagina: $("sel-motivo-pagina"),
   chkGuardarComo: $("chk-guardar-como"), txtDestino: $("txt-destino"),
   btnFirmar: $("btn-firmar"), btnAbrirRegistro: $("btn-abrir-registro"),
   btnValidarAbierto: $("btn-validar-abierto"), btnValidarOtro: $("btn-validar-otro"),
@@ -119,7 +120,8 @@ const estado = {
   cola: [],            // [{ id, nombre, ruta, paginas, firmas, docmdp, valido, estado, mensaje, salida }]
   actualId: null,      // id del documento a la vista
   // id -> { caja?: posición propia del documento { x, y }, pagina?: índice 0.. del campo («Página actual»),
-  //        cajasPaginas?: { índice 0..: { x, y } } posición propia de algunas páginas }
+  //        cajasPaginas?: { índice 0..: { x, y } } posición propia de algunas páginas,
+  //        motivosPaginas?: { índice 0..: motivo } motivo propio de algunas páginas («cada_pagina») }
   ajustes: {},
   lote: null,          // avance de la firma por lotes { total, indice, hechos, nombre, cancelando }
   carga: 0,            // descarta cargas de documentos que quedaron viejas
@@ -482,6 +484,7 @@ function filaCola(item) {
   if (item.valido) meta.push(plural(item.paginas, "pág.", "págs."));
   if (item.firmas > 0) meta.push("ya firmado");
   if (ajuste && (ajuste.caja || tieneCajasPaginas(ajuste))) meta.push("posición propia");
+  if (tieneMotivosPaginas(ajuste)) meta.push("motivo propio");
   if (ajuste && ajuste.pagina != null) meta.push(`campo en pág. ${ajuste.pagina + 1}`);
   const etiqueta = ESTADOS_COLA[item.estado] || item.estado;
   const mostrarMensaje = item.mensaje && item.estado !== "firmado";
@@ -598,6 +601,7 @@ function vaciarVisor() {
   document.querySelector('input[name="pagina-firma"][value="ultima"]').checked = true;
   actualizarTextoVacio();
   actualizarAjustesVisibles();
+  actualizarMotivoPagina();
   actualizarBotonFirmar();
 }
 
@@ -725,9 +729,18 @@ function tieneCajasPaginas(a) {
   return Boolean(a && a.cajasPaginas && Object.keys(a.cajasPaginas).length);
 }
 
+function tieneMotivosPaginas(a) {
+  return Boolean(a && a.motivosPaginas && Object.keys(a.motivosPaginas).length);
+}
+
+// Un ajuste sin nada propio (posición, «Página actual», posiciones ni motivos por página) sobra.
+function ajusteVacio(a) {
+  return a.caja == null && a.pagina == null && !tieneCajasPaginas(a) && !tieneMotivosPaginas(a);
+}
+
 function limpiarAjuste() {
   const a = ajusteActual();
-  if (a && a.caja == null && a.pagina == null && !tieneCajasPaginas(a)) delete estado.ajustes[estado.actualId];
+  if (a && ajusteVacio(a)) delete estado.ajustes[estado.actualId];
 }
 
 // Posición del documento a la vista: la propia del documento o la común a todos.
@@ -788,7 +801,7 @@ function aplicarATodasLasPaginas() {
 
 // La posición de la página a la vista pasa a ser la común (y la preferencia
 // guardada) y todos los documentos dejan sus posiciones propias (del documento
-// y de cada página); «Página actual» de cada uno se mantiene.
+// y de cada página); «Página actual» y los motivos por página de cada uno se mantienen.
 function aplicarPosicionATodos() {
   if (estado.firmando || !estado.info || !estado.actualId) return;
   estado.caja = { ...cajaVisible() };
@@ -796,7 +809,7 @@ function aplicarPosicionATodos() {
   for (const [id, a] of Object.entries(estado.ajustes)) {
     delete a.caja;
     delete a.cajasPaginas;
-    if (a.pagina == null) delete estado.ajustes[id];
+    if (ajusteVacio(a)) delete estado.ajustes[id];
   }
   posicionarSello();
   actualizarMarcas();
@@ -810,6 +823,12 @@ function posicionesPaginasParaPython(a) {
   return tieneCajasPaginas(a) ? { ...a.cajasPaginas } : {};
 }
 
+// Motivos propios por página para Python: { "índice": motivo }, índice desde 0.
+// Python solo los usa con «cada_pagina» (una firma por página).
+function motivosPaginasParaPython(a) {
+  return tieneMotivosPaginas(a) ? { ...a.motivosPaginas } : {};
+}
+
 function ajustesParaPython() {
   const salida = {};
   for (const [id, a] of Object.entries(estado.ajustes)) {
@@ -817,6 +836,7 @@ function ajustesParaPython() {
     if (a.caja) ajuste.caja = a.caja;
     if (a.pagina != null) ajuste.pagina_firma = a.pagina;
     if (tieneCajasPaginas(a)) ajuste.posiciones_paginas = posicionesPaginasParaPython(a);
+    if (tieneMotivosPaginas(a)) ajuste.motivos_paginas = motivosPaginasParaPython(a);
     if (Object.keys(ajuste).length) salida[id] = ajuste;
   }
   return salida;
@@ -951,6 +971,8 @@ function actualizarControles() {
   }
   actualizarEtiquetaSello();
   actualizarMarcas();
+  actualizarMotivoPagina(); // el motivo (propio o del panel) de la página a la vista
+  actualizarVistaPrevia();
 }
 
 function irAPagina(n) {
@@ -1027,14 +1049,18 @@ function construirMiniaturas() {
   }
 }
 
-// Las páginas cuyo sello tiene posición propia llevan un punto junto al número.
+// Las páginas cuyo sello tiene posición propia llevan un punto junto al número;
+// las que tienen motivo propio, un cuadrito.
 function actualizarMarcaPropia(boton) {
   const a = ajusteActual();
   const n = Number(boton.dataset.pagina);
   const propia = Boolean(a && a.cajasPaginas && a.cajasPaginas[n - 1]);
+  const motivo = Boolean(a && a.motivosPaginas && a.motivosPaginas[n - 1]);
   boton.classList.toggle("posicion-propia", propia);
-  boton.setAttribute("aria-label", propia ? `Ir a la página ${n} (sello con posición propia)` : `Ir a la página ${n}`);
-  if (propia) boton.title = "El sello de esta página tiene su propia posición";
+  boton.classList.toggle("motivo-propio", motivo);
+  const detalles = [propia ? "sello con posición propia" : null, motivo ? "motivo propio" : null].filter(Boolean);
+  boton.setAttribute("aria-label", detalles.length ? `Ir a la página ${n} (${detalles.join(", ")})` : `Ir a la página ${n}`);
+  if (detalles.length) boton.title = `Esta página tiene ${propia ? "su propia posición del sello" : ""}${propia && motivo ? " y " : ""}${motivo ? "su propio motivo" : ""}`;
   else boton.removeAttribute("title");
 }
 
@@ -1245,14 +1271,100 @@ function fechaSello(tipo, d = new Date()) {
   return `${d.getFullYear()}/${dos(d.getMonth() + 1)}/${dos(d.getDate())} ${hora}${desfaseHorario(d, false)}`;
 }
 
+// Motivo del panel: el de todas las páginas sin motivo propio.
 function motivoActual() {
   return el.selMotivo.value || estado.motivos[estado.tipo][0];
+}
+
+// ---------------------------------------------------------------- motivo por página
+
+// Con «Firma real en cada página» cada página es su propia firma, así que puede
+// llevar otro motivo de la lista del tipo («Motivo de esta página»). Se guarda en
+// el ajuste del documento, como la posición propia de una página.
+function motivoDePagina(n) {
+  const a = ajusteActual();
+  const propio = opcionPaginas() === MODO_PAGINAS && a && a.motivosPaginas ? a.motivosPaginas[n - 1] : undefined;
+  return propio || motivoActual();
+}
+
+// Refleja en el control el motivo de la página a la vista. Solo se muestra con
+// un documento abierto y «Firma real en cada página».
+function actualizarMotivoPagina() {
+  const visible = Boolean(estado.info) && opcionPaginas() === MODO_PAGINAS;
+  el.motivoPagina.hidden = !visible;
+  if (!visible) return;
+  el.selMotivoPagina.replaceChildren(...estado.motivos[estado.tipo].map((motivo) => h("option", { value: motivo }, motivo)));
+  const motivo = motivoDePagina(estado.pagina);
+  el.selMotivoPagina.value = motivo;
+  const propio = motivo !== motivoActual();
+  el.motivoPagina.classList.toggle("propio", propio);
+  el.selMotivoPagina.title = propio
+    ? `Motivo propio de la página ${estado.pagina}: ${motivo}. Elija «${motivoActual()}» para volver al del panel.`
+    : `La página ${estado.pagina} usa el motivo del panel: ${motivo}`;
+}
+
+// El firmante cambia el motivo de la página a la vista; elegir el del panel le
+// quita el motivo propio.
+function cambiarMotivoPagina() {
+  const a = ajusteEditable();
+  if (!a || estado.firmando) return;
+  const indice = estado.pagina - 1;
+  const motivo = el.selMotivoPagina.value;
+  const antes = tieneMotivosPaginas(a);
+  const propio = motivo !== motivoActual();
+  if (!a.motivosPaginas) a.motivosPaginas = {};
+  if (propio) a.motivosPaginas[indice] = motivo;
+  else delete a.motivosPaginas[indice];
+  const total = Object.keys(a.motivosPaginas).length;
+  if (!total) delete a.motivosPaginas;
+  registrar(
+    "info",
+    `Motivo de la página ${estado.pagina}: ${propio ? "propio" : "el del panel"} (${plural(total, "página", "páginas")} con motivo propio en este documento).`,
+  );
+  limpiarAjuste();
+  actualizarMotivoPagina();
+  actualizarVistaPrevia();
+  const boton = el.miniaturas.querySelector(`[data-pagina="${estado.pagina}"]`);
+  if (boton) actualizarMarcaPropia(boton);
+  if (antes !== Boolean(total)) renderizarCola(); // marca «motivo propio» en la lista
+}
+
+// Quita, en todos los documentos, los motivos por página iguales al del panel
+// (ya no son propios) o todos (`todos`, al cambiar de tipo: la lista cerrada es
+// otra). Devuelve cuántos quitó.
+function depurarMotivosPaginas(todos = false) {
+  const panel = motivoActual();
+  let quitados = 0;
+  for (const [id, a] of Object.entries(estado.ajustes)) {
+    for (const [indice, motivo] of Object.entries(a.motivosPaginas || {})) {
+      if (todos || motivo === panel) {
+        delete a.motivosPaginas[indice];
+        quitados++;
+      }
+    }
+    if (a.motivosPaginas && !tieneMotivosPaginas(a)) delete a.motivosPaginas;
+    if (ajusteVacio(a)) delete estado.ajustes[id];
+  }
+  if (quitados) {
+    actualizarMarcasPropias();
+    renderizarCola();
+  }
+  return quitados;
+}
+
+// Cambiar el motivo del panel no toca las páginas con motivo propio, salvo las
+// que quedan con el mismo motivo que el panel.
+function cambiarMotivoDelPanel() {
+  const quitados = depurarMotivosPaginas();
+  if (quitados) registrar("info", `Motivo del panel cambiado: ${plural(quitados, "página deja", "páginas dejan")} su motivo propio (es el mismo).`);
+  actualizarMotivoPagina();
+  actualizarVistaPrevia();
 }
 
 function textoSello() {
   const valores = {
     firmante: estado.dnie ? estado.dnie.titular : "NOMBRE DEL TITULAR",
-    motivo: motivoActual(),
+    motivo: motivoDePagina(estado.pagina),
     fecha: fechaSello(estado.tipo),
   };
   return TIPOS[estado.tipo].plantilla.replace(/\{(\w+)\}/g, (_, clave) => valores[clave]);
@@ -1380,6 +1492,13 @@ function aplicarTipo(tipo, { cambiarCaja = false, guardar = false } = {}) {
   // Se ofrecen los motivos del tipo y se elige el predeterminado (el primero).
   el.selMotivo.replaceChildren(...estado.motivos[tipo].map((motivo) => h("option", { value: motivo }, motivo)));
   el.selMotivo.value = estado.motivos[tipo][0];
+  // Otro tipo, otra lista cerrada: los motivos por página se quitan. Con el mismo
+  // tipo el panel vuelve al predeterminado y sobran los que quedan iguales.
+  if (anterior !== tipo) {
+    const quitados = depurarMotivosPaginas(true);
+    if (quitados) registrar("info", `Cambio de tipo de sello: se quitó el motivo propio de ${plural(quitados, "página", "páginas")}.`);
+  } else depurarMotivosPaginas();
+  actualizarMotivoPagina();
   if (cambiarCaja && anterior !== tipo) cajaDelTipo(anterior, tipo);
   posicionarSello(); // el sello toma el tamaño fijo del tipo
   actualizarMarcas();
@@ -1527,6 +1646,7 @@ function actualizarBotonFirmar() {
   const sinDocumento = estado.firmando || !estado.info || !estado.actualId;
   el.btnPosicionPaginas.disabled = sinDocumento;
   el.btnPosicionTodos.disabled = sinDocumento;
+  el.selMotivoPagina.disabled = sinDocumento;
   actualizarDestino();
 }
 
@@ -1665,11 +1785,14 @@ async function firmar() {
     destino = r.ruta;
   }
   const ajuste = ajusteActual();
+  const paginas = opcionPaginas();
   const opciones = {
     ...opcionesComunes(),
     caja: cajaDocumento(),
     posiciones_paginas: posicionesPaginasParaPython(ajuste),
-    paginas: opcionPaginas(),
+    // Motivo propio de algunas páginas: solo con una firma por página.
+    motivos_paginas: paginas === MODO_PAGINAS ? motivosPaginasParaPython(ajuste) : {},
+    paginas,
     pagina_firma: ajuste && ajuste.pagina != null ? ajuste.pagina : -1,
     destino,
   };
@@ -2412,6 +2535,8 @@ function iniciar() {
       if (radio.name === "paginas") {
         guardarPreferencia("paginas", radio.value);
         actualizarAyudaPaginas();
+        actualizarMotivoPagina();
+        actualizarVistaPrevia();
       }
       if (radio.name === "pagina-firma") {
         // «Página actual» es un ajuste de este documento; los demás siguen en su última página.
@@ -2432,7 +2557,8 @@ function iniciar() {
       if (radio.checked) aplicarTipo(radio.value, { cambiarCaja: true, guardar: true });
     });
   }
-  el.selMotivo.addEventListener("change", actualizarVistaPrevia);
+  el.selMotivo.addEventListener("change", cambiarMotivoDelPanel);
+  el.selMotivoPagina.addEventListener("change", cambiarMotivoPagina);
   el.txtLugar.addEventListener("input", () => guardarPreferencia("lugar", el.txtLugar.value));
   for (const [clave, c] of Object.entries(SELECTORES)) {
     if (!c.fija) $(`btn-${c.prefijo}`).addEventListener("click", () => elegirImagen(clave));
