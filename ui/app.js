@@ -86,7 +86,6 @@ const el = {
   txtTipoAyuda: $("txt-tipo-ayuda"), campoLogo: $("campo-logo"),
   campoImagenVb: $("campo-imagen-vb"),
   selMotivo: $("sel-motivo"), txtLugar: $("txt-lugar"),
-  motivoPagina: $("motivo-pagina"), selMotivoPagina: $("sel-motivo-pagina"),
   chkGuardarComo: $("chk-guardar-como"), txtDestino: $("txt-destino"),
   btnFirmar: $("btn-firmar"), btnAbrirRegistro: $("btn-abrir-registro"),
   btnValidarAbierto: $("btn-validar-abierto"), btnValidarOtro: $("btn-validar-otro"),
@@ -105,6 +104,7 @@ const estado = {
   caja: { ...TIPOS.firma.posicion }, // posición común { x, y } (la clave «caja» se mantiene por compatibilidad)
   tipo: "firma",       // "firma" | "visto_bueno"
   motivos: { ...MOTIVOS_INICIALES },
+  motivo: null,        // motivo común a todos los documentos (null: el predeterminado del tipo)
   imagenes: { logo: null, imagen_vb: null }, // { nombre, datos (data URL) } o null
   viewport: null,
   vistaPdf: null,
@@ -121,7 +121,8 @@ const estado = {
   actualId: null,      // id del documento a la vista
   // id -> { caja?: posición propia del documento { x, y }, pagina?: índice 0.. del campo («Página actual»),
   //        cajasPaginas?: { índice 0..: { x, y } } posición propia de algunas páginas,
-  //        motivosPaginas?: { índice 0..: motivo } motivo propio de algunas páginas («cada_pagina») }
+  //        motivo?: motivo propio del documento, motivosPaginas?: { índice 0..: motivo } motivo propio
+  //        de algunas páginas (los dos solo con «cada_pagina») }
   ajustes: {},
   lote: null,          // avance de la firma por lotes { total, indice, hechos, nombre, cancelando }
   carga: 0,            // descarta cargas de documentos que quedaron viejas
@@ -484,7 +485,7 @@ function filaCola(item) {
   if (item.valido) meta.push(plural(item.paginas, "pág.", "págs."));
   if (item.firmas > 0) meta.push("ya firmado");
   if (ajuste && (ajuste.caja || tieneCajasPaginas(ajuste))) meta.push("posición propia");
-  if (tieneMotivosPaginas(ajuste)) meta.push("motivo propio");
+  if (tieneMotivoPropio(ajuste)) meta.push("motivo propio");
   if (ajuste && ajuste.pagina != null) meta.push(`campo en pág. ${ajuste.pagina + 1}`);
   const etiqueta = ESTADOS_COLA[item.estado] || item.estado;
   const mostrarMensaje = item.mensaje && item.estado !== "firmado";
@@ -601,7 +602,7 @@ function vaciarVisor() {
   document.querySelector('input[name="pagina-firma"][value="ultima"]').checked = true;
   actualizarTextoVacio();
   actualizarAjustesVisibles();
-  actualizarMotivoPagina();
+  actualizarMotivoPanel();
   actualizarBotonFirmar();
 }
 
@@ -733,9 +734,14 @@ function tieneMotivosPaginas(a) {
   return Boolean(a && a.motivosPaginas && Object.keys(a.motivosPaginas).length);
 }
 
-// Un ajuste sin nada propio (posición, «Página actual», posiciones ni motivos por página) sobra.
+// El documento tiene motivo propio (el suyo o el de alguna página).
+function tieneMotivoPropio(a) {
+  return Boolean(a && (a.motivo != null || tieneMotivosPaginas(a)));
+}
+
+// Un ajuste sin nada propio (posición, «Página actual», posiciones ni motivos) sobra.
 function ajusteVacio(a) {
-  return a.caja == null && a.pagina == null && !tieneCajasPaginas(a) && !tieneMotivosPaginas(a);
+  return a.caja == null && a.pagina == null && !tieneCajasPaginas(a) && !tieneMotivoPropio(a);
 }
 
 function limpiarAjuste() {
@@ -777,45 +783,61 @@ function aplicarAjustesDelDocumento() {
 function actualizarAjustesVisibles() {
   const varios = estado.cola.length >= 2 && Boolean(estado.info);
   el.txtCampoAyuda.textContent = varios
-    ? "Arrastre el sello para ubicarlo; su tamaño es fijo. Lo que mueva se aplica solo a esta página de este documento; " +
-      "«Aplicar a todas las páginas» la usa en todo el documento y «Aplicar a todos los documentos», en todos los de la lista. " +
+    ? "Arrastre el sello para ubicarlo; su tamaño es fijo. La posición y el motivo se aplican solo a esta página de este documento; " +
+      "«Aplicar a todas las páginas» los usa en todo el documento y «Aplicar a todos los documentos», en todos los de la lista. " +
       "El campo de firma va en la última página de cada documento; «Página actual» solo se aplica a este."
-    : "Arrastre el sello sobre la página para ubicarlo; su tamaño es fijo. Lo que mueva se aplica solo a esta página; " +
-      "«Aplicar a todas las páginas» la usa en todo el documento y «Aplicar a todos los documentos» además la deja como predeterminada.";
+    : "Arrastre el sello sobre la página para ubicarlo; su tamaño es fijo. La posición y el motivo se aplican solo a esta página; " +
+      "«Aplicar a todas las páginas» los usa en todo el documento y «Aplicar a todos los documentos» además deja la posición como predeterminada.";
 }
 
-// La posición de la página a la vista pasa a ser la del documento y las demás
-// páginas dejan su posición propia. Los otros documentos no cambian.
+// La posición y el motivo de la página a la vista pasan a ser los del documento
+// y las demás páginas dejan su posición y su motivo propios. Los otros
+// documentos no cambian. Sin «cada_pagina» el motivo es el común y no se toca.
 function aplicarATodasLasPaginas() {
   if (estado.firmando || !estado.info || !estado.actualId) return;
   const caja = { ...cajaVisible() };
+  const motivo = motivoDePagina(estado.pagina);
   const a = ajusteEditable();
   a.caja = caja;
   delete a.cajasPaginas;
+  if (opcionPaginas() === MODO_PAGINAS) {
+    if (motivo === motivoComun()) delete a.motivo;
+    else a.motivo = motivo;
+    delete a.motivosPaginas;
+  }
+  registrar("info", `Aplicar a todas las páginas: la posición y el motivo de la página ${estado.pagina} pasan a todo el documento.`);
   posicionarSello();
   actualizarMarcas();
   actualizarMarcasPropias();
+  actualizarMotivoPanel();
   renderizarCola();
-  aviso("La posición del sello se aplicó a todas las páginas de este documento.");
+  aviso("La posición y el motivo del sello se aplicaron a todas las páginas de este documento.");
 }
 
-// La posición de la página a la vista pasa a ser la común (y la preferencia
-// guardada) y todos los documentos dejan sus posiciones propias (del documento
-// y de cada página); «Página actual» y los motivos por página de cada uno se mantienen.
+// La posición y el motivo de la página a la vista pasan a ser los comunes (la
+// posición, además, queda como preferencia guardada) y todos los documentos
+// dejan sus posiciones y motivos propios (del documento y de cada página);
+// «Página actual» de cada uno se mantiene.
 function aplicarPosicionATodos() {
   if (estado.firmando || !estado.info || !estado.actualId) return;
+  const motivo = motivoDePagina(estado.pagina);
   estado.caja = { ...cajaVisible() };
   guardarPreferencia("caja", estado.caja);
+  estado.motivo = motivo;
   for (const [id, a] of Object.entries(estado.ajustes)) {
     delete a.caja;
     delete a.cajasPaginas;
+    delete a.motivo;
+    delete a.motivosPaginas;
     if (ajusteVacio(a)) delete estado.ajustes[id];
   }
+  registrar("info", `Aplicar a todos los documentos: la posición y el motivo de la página ${estado.pagina} pasan a todos los documentos.`);
   posicionarSello();
   actualizarMarcas();
   actualizarMarcasPropias();
+  actualizarMotivoPanel();
   renderizarCola();
-  aviso("La posición del sello se aplicó a todos los documentos.");
+  aviso("La posición y el motivo del sello se aplicaron a todos los documentos.");
 }
 
 // Posiciones propias por página para Python: { "índice": { x, y } }, índice desde 0.
@@ -823,10 +845,21 @@ function posicionesPaginasParaPython(a) {
   return tieneCajasPaginas(a) ? { ...a.cajasPaginas } : {};
 }
 
-// Motivos propios por página para Python: { "índice": motivo }, índice desde 0.
-// Python solo los usa con «cada_pagina» (una firma por página).
-function motivosPaginasParaPython(a) {
-  return tieneMotivosPaginas(a) ? { ...a.motivosPaginas } : {};
+// Motivos por página para Python: { "índice": motivo } (índice desde 0) de las
+// páginas cuyo motivo no es `base`, el que Python usa en las demás. Python solo
+// los usa con «cada_pagina» (una firma por página). En el lote `base` es el
+// común y se pasa `total` (las páginas del documento): si el documento tiene
+// motivo propio, llega como el motivo de cada una de sus páginas.
+function motivosPaginasParaPython(a, base, total = 0) {
+  const salida = {};
+  if (!a) return salida;
+  const propios = a.motivosPaginas || {};
+  const indices = a.motivo != null && total > 0 ? Array.from({ length: total }, (_, i) => String(i)) : Object.keys(propios);
+  for (const indice of indices) {
+    const motivo = propios[indice] || motivoGuardadoDelDocumento(a);
+    if (motivo !== base) salida[indice] = motivo;
+  }
+  return salida;
 }
 
 function ajustesParaPython() {
@@ -836,7 +869,10 @@ function ajustesParaPython() {
     if (a.caja) ajuste.caja = a.caja;
     if (a.pagina != null) ajuste.pagina_firma = a.pagina;
     if (tieneCajasPaginas(a)) ajuste.posiciones_paginas = posicionesPaginasParaPython(a);
-    if (tieneMotivosPaginas(a)) ajuste.motivos_paginas = motivosPaginasParaPython(a);
+    // Python usa un solo motivo común en el lote: van las páginas con otro.
+    const item = estado.cola.find((i) => i.id === id);
+    const motivos = motivosPaginasParaPython(a, motivoComun(), (item && item.paginas) || 0);
+    if (Object.keys(motivos).length) ajuste.motivos_paginas = motivos;
     if (Object.keys(ajuste).length) salida[id] = ajuste;
   }
   return salida;
@@ -971,7 +1007,7 @@ function actualizarControles() {
   }
   actualizarEtiquetaSello();
   actualizarMarcas();
-  actualizarMotivoPagina(); // el motivo (propio o del panel) de la página a la vista
+  actualizarMotivoPanel(); // el panel muestra el motivo de la página a la vista
   actualizarVistaPrevia();
 }
 
@@ -1271,73 +1307,105 @@ function fechaSello(tipo, d = new Date()) {
   return `${d.getFullYear()}/${dos(d.getMonth() + 1)}/${dos(d.getDate())} ${hora}${desfaseHorario(d, false)}`;
 }
 
-// Motivo del panel: el de todas las páginas sin motivo propio.
-function motivoActual() {
-  return el.selMotivo.value || estado.motivos[estado.tipo][0];
+// ---------------------------------------------------------------- motivo
+
+// El «Motivo» del panel funciona como la posición del sello. Sin documento
+// abierto es el común a todos los documentos. Con uno abierto y «Firma real en
+// cada página» (cada página es su propia firma) cambia solo la página a la
+// vista; «Aplicar a todas las páginas» lo lleva a todo el documento y «Aplicar
+// a todos los documentos», a todos. Con una sola firma por documento solo vale
+// el común.
+
+// Motivo común a todos los documentos: el elegido o el predeterminado del tipo.
+function motivoComun() {
+  return estado.motivo || estado.motivos[estado.tipo][0];
 }
 
-// ---------------------------------------------------------------- motivo por página
+// Motivo guardado del documento (su ajuste `a`): el propio o el común.
+function motivoGuardadoDelDocumento(a) {
+  return (a && a.motivo) || motivoComun();
+}
 
-// Con «Firma real en cada página» cada página es su propia firma, así que puede
-// llevar otro motivo de la lista del tipo («Motivo de esta página»). Se guarda en
-// el ajuste del documento, como la posición propia de una página.
+// Motivo con que se firma el documento: el suyo solo con «cada_pagina».
+function motivoDelDocumento(a) {
+  return opcionPaginas() === MODO_PAGINAS ? motivoGuardadoDelDocumento(a) : motivoComun();
+}
+
+// Motivo de la página n (desde 1) del documento a la vista: el propio de esa
+// página, el del documento o el común.
 function motivoDePagina(n) {
   const a = ajusteActual();
   const propio = opcionPaginas() === MODO_PAGINAS && a && a.motivosPaginas ? a.motivosPaginas[n - 1] : undefined;
-  return propio || motivoActual();
+  return propio || motivoDelDocumento(a);
 }
 
-// Refleja en el control el motivo de la página a la vista. Solo se muestra con
-// un documento abierto y «Firma real en cada página».
-function actualizarMotivoPagina() {
-  const visible = Boolean(estado.info) && opcionPaginas() === MODO_PAGINAS;
-  el.motivoPagina.hidden = !visible;
-  if (!visible) return;
-  el.selMotivoPagina.replaceChildren(...estado.motivos[estado.tipo].map((motivo) => h("option", { value: motivo }, motivo)));
-  const motivo = motivoDePagina(estado.pagina);
-  el.selMotivoPagina.value = motivo;
-  const propio = motivo !== motivoActual();
-  el.motivoPagina.classList.toggle("propio", propio);
-  el.selMotivoPagina.title = propio
-    ? `Motivo propio de la página ${estado.pagina}: ${motivo}. Elija «${motivoActual()}» para volver al del panel.`
-    : `La página ${estado.pagina} usa el motivo del panel: ${motivo}`;
+// El panel muestra el motivo de la página a la vista (o el común, sin documento
+// o sin «cada_pagina») y se resalta si es propio de la página o del documento.
+function actualizarMotivoPanel() {
+  const porPagina = Boolean(estado.info && estado.actualId) && opcionPaginas() === MODO_PAGINAS;
+  el.selMotivo.value = porPagina ? motivoDePagina(estado.pagina) : motivoComun();
+  const a = porPagina ? ajusteActual() : null;
+  const dePagina = Boolean(a && a.motivosPaginas && a.motivosPaginas[estado.pagina - 1]);
+  const delDocumento = !dePagina && Boolean(a && a.motivo != null);
+  el.selMotivo.classList.toggle("propio", dePagina || delDocumento);
+  el.selMotivo.title = !porPagina
+    ? "Motivo de todos los documentos"
+    : dePagina
+      ? `Motivo propio de la página ${estado.pagina}`
+      : delDocumento
+        ? `Motivo de este documento (página ${estado.pagina})`
+        : `Motivo de todos los documentos (página ${estado.pagina})`;
 }
 
-// El firmante cambia el motivo de la página a la vista; elegir el del panel le
-// quita el motivo propio.
-function cambiarMotivoPagina() {
-  const a = ajusteEditable();
-  if (!a || estado.firmando) return;
-  const indice = estado.pagina - 1;
-  const motivo = el.selMotivoPagina.value;
-  const antes = tieneMotivosPaginas(a);
-  const propio = motivo !== motivoActual();
-  if (!a.motivosPaginas) a.motivosPaginas = {};
-  if (propio) a.motivosPaginas[indice] = motivo;
-  else delete a.motivosPaginas[indice];
-  const total = Object.keys(a.motivosPaginas).length;
-  if (!total) delete a.motivosPaginas;
-  registrar(
-    "info",
-    `Motivo de la página ${estado.pagina}: ${propio ? "propio" : "el del panel"} (${plural(total, "página", "páginas")} con motivo propio en este documento).`,
-  );
-  limpiarAjuste();
-  actualizarMotivoPagina();
+// El firmante cambia el «Motivo» del panel. Con un documento abierto y
+// «cada_pagina» cambia solo la página a la vista: elegir el motivo del
+// documento le quita el propio. Si no, cambia el común.
+function cambiarMotivoDelPanel() {
+  const motivo = el.selMotivo.value;
+  const a = estado.info && opcionPaginas() === MODO_PAGINAS ? ajusteEditable() : null;
+  if (!a) {
+    estado.motivo = motivo;
+    const quitados = depurarMotivos();
+    registrar(
+      "info",
+      `Motivo común cambiado${quitados ? ` (${plural(quitados, "motivo propio quedó igual y se quitó", "motivos propios quedaron iguales y se quitaron")})` : ""}.`,
+    );
+  } else {
+    const indice = estado.pagina - 1;
+    const antes = tieneMotivoPropio(a);
+    const propio = motivo !== motivoGuardadoDelDocumento(a);
+    if (!a.motivosPaginas) a.motivosPaginas = {};
+    if (propio) a.motivosPaginas[indice] = motivo;
+    else delete a.motivosPaginas[indice];
+    const total = Object.keys(a.motivosPaginas).length;
+    if (!total) delete a.motivosPaginas;
+    registrar(
+      "info",
+      `Motivo de la página ${estado.pagina}: ${propio ? "propio" : "el del documento"} (${plural(total, "página", "páginas")} con motivo propio en este documento).`,
+    );
+    limpiarAjuste();
+    const boton = el.miniaturas.querySelector(`[data-pagina="${estado.pagina}"]`);
+    if (boton) actualizarMarcaPropia(boton);
+    if (antes !== tieneMotivoPropio(ajusteActual())) renderizarCola(); // marca «motivo propio» en la lista
+  }
+  actualizarMotivoPanel();
   actualizarVistaPrevia();
-  const boton = el.miniaturas.querySelector(`[data-pagina="${estado.pagina}"]`);
-  if (boton) actualizarMarcaPropia(boton);
-  if (antes !== Boolean(total)) renderizarCola(); // marca «motivo propio» en la lista
 }
 
-// Quita, en todos los documentos, los motivos por página iguales al del panel
-// (ya no son propios) o todos (`todos`, al cambiar de tipo: la lista cerrada es
-// otra). Devuelve cuántos quitó.
-function depurarMotivosPaginas(todos = false) {
-  const panel = motivoActual();
+// Quita, en todos los documentos, los motivos propios que ya no lo son: el del
+// documento igual al común y los de página iguales al del documento; o todos
+// (`todos`, al cambiar de tipo: la lista cerrada es otra). Devuelve cuántos quitó.
+function depurarMotivos(todos = false) {
+  const comun = motivoComun();
   let quitados = 0;
   for (const [id, a] of Object.entries(estado.ajustes)) {
+    if (a.motivo != null && (todos || a.motivo === comun)) {
+      delete a.motivo;
+      quitados++;
+    }
+    const base = motivoGuardadoDelDocumento(a);
     for (const [indice, motivo] of Object.entries(a.motivosPaginas || {})) {
-      if (todos || motivo === panel) {
+      if (todos || motivo === base) {
         delete a.motivosPaginas[indice];
         quitados++;
       }
@@ -1350,15 +1418,6 @@ function depurarMotivosPaginas(todos = false) {
     renderizarCola();
   }
   return quitados;
-}
-
-// Cambiar el motivo del panel no toca las páginas con motivo propio, salvo las
-// que quedan con el mismo motivo que el panel.
-function cambiarMotivoDelPanel() {
-  const quitados = depurarMotivosPaginas();
-  if (quitados) registrar("info", `Motivo del panel cambiado: ${plural(quitados, "página deja", "páginas dejan")} su motivo propio (es el mismo).`);
-  actualizarMotivoPagina();
-  actualizarVistaPrevia();
 }
 
 function textoSello() {
@@ -1491,14 +1550,15 @@ function aplicarTipo(tipo, { cambiarCaja = false, guardar = false } = {}) {
   el.txtTipoAyuda.textContent = TIPOS[tipo].ayuda;
   // Se ofrecen los motivos del tipo y se elige el predeterminado (el primero).
   el.selMotivo.replaceChildren(...estado.motivos[tipo].map((motivo) => h("option", { value: motivo }, motivo)));
-  el.selMotivo.value = estado.motivos[tipo][0];
-  // Otro tipo, otra lista cerrada: los motivos por página se quitan. Con el mismo
-  // tipo el panel vuelve al predeterminado y sobran los que quedan iguales.
+  // El común vuelve al predeterminado. Otro tipo, otra lista cerrada: se quitan
+  // los motivos propios de documentos y páginas. Con el mismo tipo sobran los
+  // que quedan iguales.
+  estado.motivo = null;
   if (anterior !== tipo) {
-    const quitados = depurarMotivosPaginas(true);
-    if (quitados) registrar("info", `Cambio de tipo de sello: se quitó el motivo propio de ${plural(quitados, "página", "páginas")}.`);
-  } else depurarMotivosPaginas();
-  actualizarMotivoPagina();
+    const quitados = depurarMotivos(true);
+    if (quitados) registrar("info", `Cambio de tipo de sello: ${plural(quitados, "motivo propio quitado", "motivos propios quitados")}.`);
+  } else depurarMotivos();
+  actualizarMotivoPanel();
   if (cambiarCaja && anterior !== tipo) cajaDelTipo(anterior, tipo);
   posicionarSello(); // el sello toma el tamaño fijo del tipo
   actualizarMarcas();
@@ -1646,7 +1706,6 @@ function actualizarBotonFirmar() {
   const sinDocumento = estado.firmando || !estado.info || !estado.actualId;
   el.btnPosicionPaginas.disabled = sinDocumento;
   el.btnPosicionTodos.disabled = sinDocumento;
-  el.selMotivoPagina.disabled = sinDocumento;
   actualizarDestino();
 }
 
@@ -1761,7 +1820,7 @@ function atraparFoco(e) {
 // ---------------------------------------------------------------- firma
 
 function opcionesComunes() {
-  return { tipo: estado.tipo, motivo: motivoActual(), lugar: el.txtLugar.value };
+  return { tipo: estado.tipo, motivo: motivoComun(), lugar: el.txtLugar.value };
 }
 
 async function firmar() {
@@ -1788,10 +1847,11 @@ async function firmar() {
   const paginas = opcionPaginas();
   const opciones = {
     ...opcionesComunes(),
+    // El motivo del documento y, aparte, las páginas con otro (solo con una firma por página).
+    motivo: motivoDelDocumento(ajuste),
     caja: cajaDocumento(),
     posiciones_paginas: posicionesPaginasParaPython(ajuste),
-    // Motivo propio de algunas páginas: solo con una firma por página.
-    motivos_paginas: paginas === MODO_PAGINAS ? motivosPaginasParaPython(ajuste) : {},
+    motivos_paginas: paginas === MODO_PAGINAS ? motivosPaginasParaPython(ajuste, motivoDelDocumento(ajuste)) : {},
     paginas,
     pagina_firma: ajuste && ajuste.pagina != null ? ajuste.pagina : -1,
     destino,
@@ -2535,7 +2595,7 @@ function iniciar() {
       if (radio.name === "paginas") {
         guardarPreferencia("paginas", radio.value);
         actualizarAyudaPaginas();
-        actualizarMotivoPagina();
+        actualizarMotivoPanel();
         actualizarVistaPrevia();
       }
       if (radio.name === "pagina-firma") {
@@ -2558,7 +2618,6 @@ function iniciar() {
     });
   }
   el.selMotivo.addEventListener("change", cambiarMotivoDelPanel);
-  el.selMotivoPagina.addEventListener("change", cambiarMotivoPagina);
   el.txtLugar.addEventListener("input", () => guardarPreferencia("lugar", el.txtLugar.value));
   for (const [clave, c] of Object.entries(SELECTORES)) {
     if (!c.fija) $(`btn-${c.prefijo}`).addEventListener("click", () => elegirImagen(clave));

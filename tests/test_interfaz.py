@@ -286,52 +286,63 @@ def test_resultado_por_partes_muestra_la_carpeta_y_abrir_carpeta():
     assert "f.partes" in resumen and '"partes"' in resumen
 
 
-# --- motivo propio por página («Firma real en cada página») --------------------
+# --- motivo de cada página («Firma real en cada página») ----------------------
+# Un solo control, el «Motivo» del panel, que funciona como la posición del
+# sello: cambia solo la página a la vista; «Aplicar a todas las páginas» y
+# «Aplicar a todos los documentos» lo extienden.
 
 
-def test_control_motivo_de_esta_pagina_esta_en_la_barra_de_la_vista_previa():
+def test_el_motivo_se_elige_solo_en_el_panel():
     html, js = _html(), _js()
-    barra = re.search(r'<div class="visor-barra" id="visor-barra">(.*?)\n        </div>\n', html, re.S)
-    assert barra, "falta la barra de la vista previa"
-    control = re.search(r'<label[^>]*\bid="motivo-pagina"[^>]*>(.*?)</label>', barra.group(1), re.S)
-    assert control, "falta «Motivo de esta página» en la barra de la vista previa"
-    assert "hidden" in control.group(0).split(">", 1)[0]  # se muestra solo con documento y «cada_pagina»
-    assert "Motivo de esta página" in control.group(1) and 'id="sel-motivo-pagina"' in control.group(1)
-    assert '$("sel-motivo-pagina")' in js and '$("motivo-pagina")' in js
-    assert re.search(r'el\.selMotivoPagina\.addEventListener\(\s*"change",\s*cambiarMotivoPagina\)', js)
-    # Cambiar el motivo del panel ya no solo redibuja: conserva los motivos propios.
+    # Ya no hay «Motivo de esta página» sobre la vista previa.
+    assert 'id="motivo-pagina"' not in html and 'id="sel-motivo-pagina"' not in html
+    assert "Motivo de esta página" not in html
+    assert "sel-motivo-pagina" not in js and "selMotivoPagina" not in js and "motivoPagina" not in js
     assert re.search(r'el\.selMotivo\.addEventListener\(\s*"change",\s*cambiarMotivoDelPanel\)', js)
+    # La ayuda del panel explica que afecta solo a la página a la vista.
+    campo = re.search(r'<label class="etiqueta" for="sel-motivo">Motivo</label>(.*?)</div>', html, re.S)
+    assert campo, "falta el campo «Motivo» del panel"
+    assert "página a la vista" in campo.group(1) and "Aplicar a todas las páginas" in campo.group(1)
 
 
-def test_el_control_ofrece_la_lista_del_tipo_y_solo_con_cada_pagina():
-    cuerpo = _funcion(_js(), "function actualizarMotivoPagina()")
-    assert "estado.motivos[estado.tipo]" in cuerpo
-    assert "MODO_PAGINAS" in cuerpo and "el.motivoPagina.hidden" in cuerpo
-    assert "motivoDePagina(estado.pagina)" in cuerpo
+def test_el_panel_muestra_el_motivo_de_la_pagina_a_la_vista():
+    js = _js()
+    cuerpo = _funcion(js, "function actualizarMotivoPanel()")
+    assert "MODO_PAGINAS" in cuerpo and "motivoDePagina(estado.pagina)" in cuerpo and "el.selMotivo.value" in cuerpo
+    controles = _funcion(js, "function actualizarControles()")
+    assert "actualizarMotivoPanel()" in controles and "actualizarVistaPrevia()" in controles
 
 
 def test_la_vista_previa_muestra_el_motivo_de_la_pagina_a_la_vista():
-    js = _js()
-    assert "motivo: motivoDePagina(estado.pagina)" in _funcion(js, "function textoSello()")
-    controles = _funcion(js, "function actualizarControles()")
-    assert "actualizarMotivoPagina()" in controles and "actualizarVistaPrevia()" in controles
+    assert "motivo: motivoDePagina(estado.pagina)" in _funcion(_js(), "function textoSello()")
+
+
+def test_los_botones_de_aplicar_llevan_la_posicion_y_el_motivo():
+    html = _html()
+    for id_ in ("btn-posicion-paginas", "btn-posicion-todos"):
+        boton = re.search(rf'<button[^>]*\bid="{id_}"[^>]*>', html, re.S)
+        assert boton and "motivo" in boton.group(0), f"{id_}: el título no menciona el motivo"
 
 
 def test_motivos_por_pagina_se_envian_a_python_en_ambas_firmas():
     js = _js()
     uno = _funcion(js, "async function firmar()")
-    assert re.search(r"motivos_paginas: paginas === MODO_PAGINAS \? motivosPaginasParaPython\(ajuste\) : \{\}", uno)
+    assert "motivo: motivoDelDocumento(ajuste)" in uno
+    assert re.search(
+        r"motivos_paginas: paginas === MODO_PAGINAS \? motivosPaginasParaPython\(ajuste, motivoDelDocumento\(ajuste\)\) : \{\}",
+        uno,
+    )
     lote = _funcion(js, "function ajustesParaPython()")
-    assert "ajuste.motivos_paginas = motivosPaginasParaPython(a)" in lote
+    assert "motivosPaginasParaPython(a, motivoComun()" in lote
 
 
 def test_la_cola_marca_los_documentos_con_motivo_propio():
-    assert re.search(r'tieneMotivosPaginas\(ajuste\)\) meta\.push\("motivo propio"\)', _funcion(_js(), "function filaCola(item)"))
+    assert re.search(r'tieneMotivoPropio\(ajuste\)\) meta\.push\("motivo propio"\)', _funcion(_js(), "function filaCola(item)"))
 
 
-def test_cambiar_el_tipo_quita_los_motivos_por_pagina():
+def test_cambiar_el_tipo_quita_los_motivos_propios():
     cuerpo = _funcion(_js(), "function aplicarTipo(tipo, { cambiarCaja = false, guardar = false } = {})")
-    assert re.search(r"if \(anterior !== tipo\) \{.{0,80}?depurarMotivosPaginas\(true\)", cuerpo, re.S)
+    assert re.search(r"if \(anterior !== tipo\) \{.{0,80}?depurarMotivos\(true\)", cuerpo, re.S)
 
 
 def _fuente_funcion(js: str, nombre: str) -> str:
@@ -342,8 +353,9 @@ def _fuente_funcion(js: str, nombre: str) -> str:
 
 # Funciones de app.js que se ejecutan tal cual con node; lo demás (DOM, dibujo) son stubs.
 _FUNCIONES_MOTIVO = (
-    "ajusteActual", "ajusteEditable", "tieneCajasPaginas", "tieneMotivosPaginas", "ajusteVacio",
-    "limpiarAjuste", "motivoActual", "motivoDePagina", "cambiarMotivoPagina", "depurarMotivosPaginas",
+    "ajusteActual", "ajusteEditable", "tieneCajasPaginas", "tieneMotivosPaginas", "tieneMotivoPropio", "ajusteVacio",
+    "limpiarAjuste", "motivoComun", "motivoGuardadoDelDocumento", "motivoDelDocumento", "motivoDePagina",
+    "actualizarMotivoPanel", "cambiarMotivoDelPanel", "depurarMotivos", "aplicarATodasLasPaginas",
     "aplicarPosicionATodos", "posicionesPaginasParaPython", "motivosPaginasParaPython", "ajustesParaPython",
 )
 
@@ -354,42 +366,84 @@ const CONFORMIDAD = "En señal de conformidad";
 const registros = [];
 const registrar = (nivel, mensaje) => registros.push(mensaje);
 const noop = () => {};
-const actualizarMotivoPagina = noop, actualizarVistaPrevia = noop, renderizarCola = noop, actualizarMarcasPropias = noop,
+const actualizarVistaPrevia = noop, renderizarCola = noop, actualizarMarcasPropias = noop,
   actualizarMarcaPropia = noop, posicionarSello = noop, actualizarMarcas = noop, aviso = noop, guardarPreferencia = noop;
 const cajaVisible = () => ({ x: 0.5, y: 0.1 });
-const opcionPaginas = () => MODO_PAGINAS;
+let modo = MODO_PAGINAS;
+const opcionPaginas = () => modo;
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
-const el = { selMotivo: { value: AUTOR }, selMotivoPagina: { value: "" }, miniaturas: { querySelector: () => null } };
+const el = {
+  selMotivo: { value: AUTOR, title: "", classList: { toggle: noop } },
+  miniaturas: { querySelector: () => null },
+};
 const estado = {
-  ajustes: {}, actualId: "a", pagina: 3, tipo: "firma", firmando: false, info: {}, caja: { x: 0, y: 0 },
-  motivos: { firma: [AUTOR, CONFORMIDAD], visto_bueno: ["Doy V° B°"] },
+  ajustes: {}, actualId: null, pagina: 1, tipo: "firma", firmando: false, info: null, caja: { x: 0, y: 0 },
+  motivo: null, motivos: { firma: [AUTOR, CONFORMIDAD], visto_bueno: ["Doy V° B°"] },
+  cola: [{ id: "a", paginas: 5 }, { id: "b", paginas: 3 }],
 };
 const copia = (v) => JSON.parse(JSON.stringify(v));
+const elegir = (motivo) => { el.selMotivo.value = motivo; cambiarMotivoDelPanel(); };
+const ir = (n) => { estado.pagina = n; actualizarMotivoPanel(); return el.selMotivo.value; };
+const uno = () => ({ motivo: motivoDelDocumento(ajusteActual()), motivos_paginas: motivosPaginasParaPython(ajusteActual(), motivoDelDocumento(ajusteActual())) });
 __FUNCIONES__
 const r = {};
-el.selMotivoPagina.value = CONFORMIDAD;
-cambiarMotivoPagina();
+// Sin documento abierto: el panel es el motivo común.
+elegir(CONFORMIDAD);
+r.comunSinDocumento = motivoComun();
+r.ajustesSinDocumento = copia(estado.ajustes);
+elegir(AUTOR);
+// Con el documento «a» abierto, en la página 3: solo cambia esa página.
+estado.actualId = "a"; estado.info = {};
+ir(3);
+elegir(CONFORMIDAD);
 r.trasElegir = copia(estado.ajustes);
-r.pagina3 = motivoDePagina(3);
-r.pagina1 = motivoDePagina(1);
-r.lote = copia(ajustesParaPython());
-r.uno = copia(motivosPaginasParaPython(ajusteActual()));
-el.selMotivoPagina.value = AUTOR;
-cambiarMotivoPagina();
+r.comunTrasElegir = motivoComun();
+r.panelPagina1 = ir(1);
+r.panelPagina3 = ir(3);
+r.unoTrasElegir = copia(uno());
+r.loteTrasElegir = copia(ajustesParaPython());
+// Volver al motivo del documento quita la entrada (y el ajuste vacío).
+elegir(AUTOR);
 r.trasVolver = copia(estado.ajustes);
-estado.pagina = 2;
-el.selMotivoPagina.value = CONFORMIDAD;
-cambiarMotivoPagina();
-estado.ajustes.a.cajasPaginas = { 1: { x: 0.1, y: 0.1 } };
+// El flujo del usuario: en la página 2 elige «conformidad» y lo aplica a todas
+// las páginas; luego la página 4 vuelve a «autor» sin tocar las demás.
+ir(2);
+elegir(CONFORMIDAD);
+aplicarATodasLasPaginas();
+r.trasTodasLasPaginas = copia(estado.ajustes);
+ir(4);
+elegir(AUTOR);
+r.trasPagina4 = copia(estado.ajustes);
+r.paginas = [1, 2, 3, 4, 5].map((n) => motivoDePagina(n));
+r.unoFlujo = copia(uno());
 estado.ajustes.b = { motivosPaginas: { 0: CONFORMIDAD } };
+r.loteFlujo = copia(ajustesParaPython());
+// «Aplicar a todos los documentos» desde la página 1 («conformidad»): pasa a ser el
+// común y nadie conserva motivos propios; «Página actual» se mantiene.
+estado.ajustes.b = { pagina: 0, motivosPaginas: { 0: AUTOR } };
+ir(1);
 aplicarPosicionATodos();
-r.trasPosicionTodos = copia(estado.ajustes);
-el.selMotivo.value = CONFORMIDAD;
-r.quitadosPanel = depurarMotivosPaginas();
-r.trasPanel = copia(estado.ajustes);
-el.selMotivo.value = AUTOR;
-estado.ajustes.a = { pagina: 0, motivosPaginas: { 4: CONFORMIDAD } };
-r.quitadosTipo = depurarMotivosPaginas(true);
+r.trasTodos = copia(estado.ajustes);
+r.comunTrasTodos = motivoComun();
+r.loteTrasTodos = copia(ajustesParaPython());
+// Un motivo del documento igual al nuevo común sobra.
+estado.ajustes.a = { motivo: AUTOR };
+estado.actualId = null; estado.info = null;
+elegir(AUTOR);
+r.trasComun = copia(estado.ajustes);
+// Sin «cada_pagina» el panel sigue siendo el motivo común: no crea motivos por página.
+estado.actualId = "a"; estado.info = {}; modo = "todas";
+estado.ajustes.a = { motivosPaginas: { 0: CONFORMIDAD } };
+ir(1);
+r.panelSinModo = el.selMotivo.value;
+estado.ajustes.a = { pagina: 0 };
+elegir(CONFORMIDAD);
+r.comunSinModo = motivoComun();
+r.ajustesSinModo = copia(estado.ajustes);
+modo = MODO_PAGINAS;
+// Cambiar de tipo los quita todos; «Página actual» se mantiene.
+estado.ajustes.a = { pagina: 0, motivo: AUTOR, motivosPaginas: { 4: CONFORMIDAD } };
+r.quitadosTipo = depurarMotivos(true);
 r.trasTipo = copia(estado.ajustes);
 r.registros = registros;
 console.log(JSON.stringify(r));
@@ -397,7 +451,7 @@ console.log(JSON.stringify(r));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not on PATH")
-def test_motivos_por_pagina_se_guardan_conservan_y_quitan_como_corresponde():
+def test_el_motivo_del_panel_funciona_como_la_posicion_del_sello():
     js = _js()
     funciones = "\n".join(_fuente_funcion(js, nombre) for nombre in _FUNCIONES_MOTIVO)
     script = _ESCENARIO_MOTIVO.replace("__FUNCIONES__", funciones)
@@ -407,20 +461,39 @@ def test_motivos_por_pagina_se_guardan_conservan_y_quitan_como_corresponde():
     )
     assert salida.returncode == 0, salida.stderr
     r = json.loads(salida.stdout)
-    conformidad = "En señal de conformidad"
-    # Elegir otro motivo en la página 3 lo guarda solo para esa página de este documento.
+    autor, conformidad = "Soy el autor del documento", "En señal de conformidad"
+    caja = {"x": 0.5, "y": 0.1}
+    # Sin documento abierto, el panel cambia el motivo común.
+    assert r["comunSinDocumento"] == conformidad and r["ajustesSinDocumento"] == {}
+    # Con un documento, solo cambia la página a la vista; el común sigue igual.
     assert r["trasElegir"] == {"a": {"motivosPaginas": {"2": conformidad}}}
-    assert r["pagina3"] == conformidad and r["pagina1"] == "Soy el autor del documento"
-    assert r["lote"] == {"a": {"motivos_paginas": {"2": conformidad}}}
-    assert r["uno"] == {"2": conformidad}
-    # Volver al motivo del panel quita la entrada (y el ajuste vacío).
+    assert r["comunTrasElegir"] == autor
+    # Al navegar, el panel muestra el motivo de cada página.
+    assert r["panelPagina1"] == autor and r["panelPagina3"] == conformidad
+    assert r["unoTrasElegir"] == {"motivo": autor, "motivos_paginas": {"2": conformidad}}
+    assert r["loteTrasElegir"] == {"a": {"motivos_paginas": {"2": conformidad}}}
     assert r["trasVolver"] == {}
-    # «Aplicar a todos los documentos» quita posiciones, no motivos.
-    assert r["trasPosicionTodos"] == {"a": {"motivosPaginas": {"1": conformidad}}, "b": {"motivosPaginas": {"0": conformidad}}}
-    # El panel pasa a ese motivo: las entradas iguales sobran.
-    assert r["quitadosPanel"] == 2 and r["trasPanel"] == {}
-    # Cambiar de tipo los quita todos; «Página actual» se mantiene.
-    assert r["quitadosTipo"] == 1 and r["trasTipo"] == {"a": {"pagina": 0}}
-    # El registro dice la página y cuántas, no el motivo.
+    # «Aplicar a todas las páginas» lleva la posición y el motivo al documento.
+    assert r["trasTodasLasPaginas"] == {"a": {"caja": caja, "motivo": conformidad}}
+    assert r["trasPagina4"] == {"a": {"caja": caja, "motivo": conformidad, "motivosPaginas": {"3": autor}}}
+    assert r["paginas"] == [conformidad, conformidad, conformidad, autor, conformidad]
+    # Un documento: su motivo y las páginas que difieren.
+    assert r["unoFlujo"] == {"motivo": conformidad, "motivos_paginas": {"3": autor}}
+    # Lote (un solo motivo común): cada página que difiere del común.
+    assert r["loteFlujo"] == {
+        "a": {"caja": caja, "motivos_paginas": {"0": conformidad, "1": conformidad, "2": conformidad, "4": conformidad}},
+        "b": {"motivos_paginas": {"0": conformidad}},
+    }
+    # «Aplicar a todos los documentos» deja ese motivo como común y quita los propios.
+    assert r["trasTodos"] == {"b": {"pagina": 0}}
+    assert r["comunTrasTodos"] == conformidad
+    assert r["loteTrasTodos"] == {"b": {"pagina_firma": 0}}
+    assert r["trasComun"] == {"b": {"pagina": 0}}
+    # Sin «cada_pagina»: el panel muestra y cambia el común, sin motivos por página.
+    assert r["panelSinModo"] == autor
+    assert r["comunSinModo"] == conformidad and r["ajustesSinModo"] == {"a": {"pagina": 0}, "b": {"pagina": 0}}
+    # Cambiar de tipo quita el motivo del documento y los de cada página.
+    assert r["quitadosTipo"] == 2 and r["trasTipo"] == {"a": {"pagina": 0}, "b": {"pagina": 0}}
+    # El registro dice páginas y cuántas, nunca el motivo.
     assert any("página 3" in m for m in r["registros"])
     assert not any("conformidad" in m or "autor" in m for m in r["registros"])

@@ -101,10 +101,6 @@
             </label>
             <button class="btn-icono" id="btn-pag-sig" type="button" aria-label="Página siguiente" title="Página siguiente (Av Pág)"><svg class="ic"><use href="#i-der"/></svg></button>
           </div>
-          <label class="motivo-pagina" id="motivo-pagina" hidden>
-            <span class="motivo-pagina-texto">Motivo de esta página</span>
-            <select id="sel-motivo-pagina" disabled></select>
-          </label>
           <div class="grupo">
             <button class="btn-icono" id="btn-zoom-menos" type="button" aria-label="Reducir" title="Reducir (Ctrl+-)"><svg class="ic"><use href="#i-menos"/></svg></button>
             <output class="zoom-valor" id="zoom-valor" aria-live="polite">100 %</output>
@@ -219,7 +215,7 @@
         <div class="campo">
           <label class="etiqueta" for="sel-motivo">Motivo</label>
           <select id="sel-motivo"></select>
-          <p class="ayuda">Aparece en el sello y queda registrado en la firma. Para que una página lleve otro motivo, elíjalo en «Motivo de esta página», sobre la vista previa.</p>
+          <p class="ayuda">Aparece en el sello y queda registrado en la firma. Con un documento abierto, cambiarlo afecta solo a la página a la vista; «Aplicar a todas las páginas» lo extiende a todo el documento.</p>
         </div>
 
         <div class="campo">
@@ -247,9 +243,9 @@
           <p class="ayuda" id="txt-campo-ayuda">Arrastre el sello sobre la página para ubicarlo; su tamaño es fijo. Lo que mueva se aplica solo a esta página.</p>
           <div class="botones-posicion">
             <button class="btn btn-secundario btn-chico" id="btn-posicion-paginas" type="button" disabled
-              title="La posición del sello en esta página pasa a todas las páginas de este documento">Aplicar a todas las páginas</button>
+              title="La posición y el motivo del sello en esta página pasan a todas las páginas de este documento">Aplicar a todas las páginas</button>
             <button class="btn btn-secundario btn-chico" id="btn-posicion-todos" type="button" disabled
-              title="La posición del sello en esta página pasa a todas las páginas de todos los documentos de la lista y queda como predeterminada">Aplicar a todos los documentos</button>
+              title="La posición y el motivo del sello en esta página pasan a todas las páginas de todos los documentos de la lista; la posición queda como predeterminada">Aplicar a todos los documentos</button>
           </div>
         </fieldset>
 

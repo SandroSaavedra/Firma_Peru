@@ -295,15 +295,6 @@ kbd { font: 600 11px var(--fuente); background: var(--superficie); border: 1px s
   background: var(--superficie); -moz-appearance: textfield;
 }
 .paginador input::-webkit-inner-spin-button { -webkit-appearance: none; }
-/* «Motivo de esta página» (firma real en cada página): resaltado si la página tiene motivo propio. */
-.motivo-pagina { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--texto-2); }
-.motivo-pagina-texto { white-space: nowrap; }
-.motivo-pagina select {
-  height: 30px; min-width: 0; max-width: 230px; padding: 0 6px; border: 1px solid var(--borde-fuerte); border-radius: 6px;
-  background: var(--superficie); text-overflow: ellipsis; cursor: pointer;
-}
-.motivo-pagina select:disabled { cursor: default; opacity: .6; }
-.motivo-pagina.propio select { border-color: var(--acento); box-shadow: inset 0 0 0 1px var(--acento); }
 /* Página con motivo propio: un cuadrito junto al número (el punto es la posición propia). */
 .miniatura.motivo-propio .miniatura-num::before {
   content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 5px;
@@ -406,6 +397,8 @@ kbd { font: 600 11px var(--fuente); background: var(--superficie); border: 1px s
 }
 .panel input[type="text"], .panel select { height: 36px; }
 .panel select { padding-block: 0; cursor: pointer; }
+/* «Motivo» del panel: resaltado si la página a la vista o el documento tiene motivo propio. */
+.panel select.propio { border-color: var(--acento); box-shadow: inset 0 0 0 1px var(--acento); }
 .panel textarea { resize: vertical; min-height: 72px; font-family: var(--fuente-mono); font-size: 12.5px; line-height: 1.4; }
 .panel input[type="text"]:focus, .panel select:focus, .panel textarea:focus { border-color: var(--acento); box-shadow: var(--foco); outline: none; }
 .panel input::placeholder { color: var(--texto-3); }
@@ -614,6 +607,4 @@ kbd { font: 600 11px var(--fuente); background: var(--superficie); border: 1px s
   .vista-firmar { grid-template-columns: 184px minmax(0, 1fr) 310px; }
   .miniatura-hoja { width: 96px; }
   .documento .doc-meta { display: none; }
-  .motivo-pagina-texto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .motivo-pagina select { max-width: 170px; }
 }
