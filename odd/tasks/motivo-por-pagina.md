@@ -36,7 +36,8 @@ In `cada_pagina` each page is its own digital signature, so a per-page reason is
 - `python -m pytest -q`
 
 ## Delivery
-- Strategy: `ask-on-risk`. Forecast: about 450-600 authored changed lines (core + app + UI + tests + manual). Ask the chain strategy once the running count passes about 400.
+- Strategy: `ask-on-risk`. Forecast: about 450-600 authored changed lines. Chain strategy chosen by the user (2026-12-01): `feature-branch-chain` (slices land on `feat/motivo-por-pagina`; the branch enters `main` once, after the manual app check).
+- Slices: S1 core + app `ff71ea7`; S2 UI `f2c5f1d` + light theme `97445e2`; S3 manual (T4).
 
 ## Progress
 - Branch `feat/motivo-por-pagina` created from `main` (`b356c2b`).
@@ -58,5 +59,8 @@ In `cada_pagina` each page is its own digital signature, so a per-page reason is
   - GREEN: `python -m pytest -q` → `512 passed in 21.49s`; `node --check ui/app.js` → OK.
   - Manual check pending (the app must be opened): the control fits the preview bar at full width and below 1100 px (label becomes screen-reader only); changing the reason on page 3 updates the stamp text, the thumbnail square and the queue mark; navigating shows each page's reason; signing produces page 3 with the chosen `/Reason`.
 
+- T3 committed `f2c5f1d` (parent spot check: `python -m pytest -q` → `512 passed`; `node --check ui/app.js` OK).
+- Extra request (user, 2026-12-01): open the app in light theme by default. Commit `97445e2`. RED: `test_el_tema_claro_es_el_predeterminado_sin_seguir_al_sistema` failed; GREEN: `513 passed`. A saved "dark" choice still wins.
+
 ## Next step
-Parent commits T3, then T4 (manual sections 6.1 and 11).
+T4 (manual sections 6.1 and 11); the user's uncommitted manual changes must be settled first.
