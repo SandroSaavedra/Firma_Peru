@@ -1579,8 +1579,13 @@ class Api:
 
     # --- validación -------------------------------------------------------
 
-    def validar(self, ruta: str | None = None) -> dict:
-        """Valida las firmas del PDF indicado o, si no se indica, del abierto."""
+    def validar(self, ruta: str | None = None, id_validacion=None) -> dict:
+        """
+        Valida las firmas del PDF indicado o, si no se indica, del abierto. El
+        avance («Validando firma X de N») llega a la interfaz con
+        `progresoValidacion` y el `id_validacion` que eligió la interfaz, para
+        que descarte el avance de una validación anterior.
+        """
         nombre = None
         visible = ruta
         if not ruta:
@@ -1589,8 +1594,12 @@ class Api:
             ruta = self._pdf["archivo"]
             nombre = self._pdf["nombre"]
             visible = self._pdf["ruta"] or nombre
+
+        def progreso(hechas: int, total: int):
+            self._emitir_progreso_validacion({"id": id_validacion, "hechas": hechas, "total": total})
+
         try:
-            firmas = validar_pdf(ruta)
+            firmas = validar_pdf(ruta, progreso=progreso)
         except FileNotFoundError:
             return {"ok": False, "mensaje": "No se encontró el archivo."}
         except Exception as e:  # noqa: BLE001
@@ -1598,7 +1607,7 @@ class Api:
             return {"ok": False, "mensaje": f"No se pudo validar el PDF: {e}"}
         return {"ok": True, "ruta": str(visible), "nombre": nombre or Path(ruta).name, "firmas": firmas}
 
-    def elegir_y_validar(self) -> dict:
+    def elegir_y_validar(self, id_validacion=None) -> dict:
         if self._ventana is None:
             return {"ok": False, "mensaje": "La ventana no está disponible."}
         seleccion = self._ventana.create_file_dialog(
@@ -1606,7 +1615,16 @@ class Api:
         )
         if not seleccion:
             return {"ok": False, "cancelado": True}
-        return self.validar(seleccion[0])
+        return self.validar(seleccion[0], id_validacion)
+
+    def _emitir_progreso_validacion(self, datos: dict):
+        """Una vez por firma (segundos entre una y otra): no satura el puente con la interfaz."""
+        if self._ventana is None:
+            return
+        try:
+            self._ventana.evaluate_js(f"window.firmador && window.firmador.progresoValidacion({json.dumps(datos)})")
+        except Exception:  # noqa: BLE001 - el avance es informativo
+            logger.debug("No se pudo enviar el avance de la validación", exc_info=True)
 
     # --- archivos generados -----------------------------------------------
 

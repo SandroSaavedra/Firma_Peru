@@ -486,6 +486,8 @@ kbd { font: 600 11px var(--fuente); background: var(--superficie); border: 1px s
 }
 .validar-vacio .ic { width: 34px; height: 34px; stroke-width: 1.4; }
 .validar-vacio p { margin: 0; }
+.validar-vacio .validar-progreso { width: 220px; margin: 2px 0 0; }
+.validar-espera { font-size: 13px; }
 .validar-nota { margin-top: 18px; }
 .girando-chico { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--acento-borde); border-top-color: var(--acento); animation: giro .8s linear infinite; }
 

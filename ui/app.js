@@ -2087,18 +2087,62 @@ function tarjetaFirma(f, indice) {
   );
 }
 
-async function validar(ruta = null) {
-  el.resultados.replaceChildren(
-    h("div", { class: "validar-vacio" }, h("span", { class: "girando-chico" }), h("p", {}, "Validando firmas… puede tardar si se consulta la revocación en línea.")),
+// Cada validación lleva un número que Python devuelve con su avance: el avance
+// o el resultado de una validación anterior (se empezó otra) no pisa la actual.
+let validacionActual = 0;
+let avanceValidacion = null; // { id, texto, progreso, barra } del indicador en pantalla
+
+function mostrarValidando(id) {
+  const texto = h("p", {}, "Validando firmas…");
+  const barra = h("span");
+  const progreso = h(
+    "div",
+    { class: "progreso validar-progreso", role: "progressbar", "aria-label": "Avance de la validación", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "0", hidden: true },
+    barra,
   );
-  const r = await llamar("validar", ruta);
-  mostrarValidacion(r);
+  avanceValidacion = { id, texto, progreso, barra };
+  el.resultados.replaceChildren(
+    h(
+      "div",
+      { class: "validar-vacio" },
+      h("span", { class: "girando-chico" }),
+      texto,
+      progreso,
+      h("p", { class: "validar-espera" }, "Con muchas firmas puede tardar varios minutos, y más si se consulta la revocación en línea."),
+    ),
+  );
+}
+
+// Python avisa { id, hechas, total } antes de la primera firma y después de cada una.
+function progresoValidacion(datos) {
+  if (!datos || datos.id !== validacionActual || !(datos.total > 0)) return;
+  if (!avanceValidacion || avanceValidacion.id !== datos.id) mostrarValidando(datos.id); // «Elegir otro PDF…»
+  const { texto, progreso, barra } = avanceValidacion;
+  const hechas = Math.min(Math.max(0, Number(datos.hechas) || 0), datos.total);
+  const fraccion = Math.round((hechas / datos.total) * 100);
+  texto.textContent = `Validando firma ${Math.min(hechas + 1, datos.total)} de ${datos.total}…`;
+  progreso.hidden = false;
+  progreso.setAttribute("aria-valuenow", String(fraccion));
+  barra.style.width = `${fraccion}%`;
+}
+
+async function validar(ruta = null) {
+  const id = ++validacionActual;
+  mostrarValidando(id);
+  const r = await llamar("validar", ruta, id);
+  if (id === validacionActual) mostrarValidacion(r);
 }
 
 async function validarOtro() {
-  const r = await llamar("elegir_y_validar");
-  if (!r.ok && r.cancelado) return;
-  mostrarValidacion(r);
+  const anterior = validacionActual;
+  const id = ++validacionActual;
+  // El indicador aparece con el primer aviso de avance, después de elegir el PDF.
+  const r = await llamar("elegir_y_validar", id);
+  if (!r.ok && r.cancelado) {
+    if (id === validacionActual) validacionActual = anterior; // sigue la validación que estaba en curso
+    return;
+  }
+  if (id === validacionActual) mostrarValidacion(r);
 }
 
 function mostrarValidacion(r) {
@@ -2346,6 +2390,7 @@ window.firmador = {
     actualizarTextoVacio();
   },
   progresoLote,
+  progresoValidacion,
 };
 
 // ---------------------------------------------------------------- atajos

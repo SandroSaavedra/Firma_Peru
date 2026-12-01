@@ -1,6 +1,7 @@
 """Pruebas de `validacion.py` con PDF firmados por el firmante simulado."""
 import asyncio
 import datetime
+import re
 import threading
 import time
 
@@ -429,3 +430,37 @@ def test_descarga_rechazada_tolerada_por_pyhanko_se_informa_no_consultada(monkey
     monkeypatch.setattr(crl_client, "_grab_crl", descarga_rechazada)
     resultado = validacion.validar_pdf(pdf_tres_firmas_con_crl, permitir_red=True, raices_extra=[cadena_con_crl[2]])
     _sin_revocacion_pero_integras(resultado)
+
+
+# --- Avance: la interfaz muestra «Validando firma X de N» ----------------------
+
+
+def test_el_avance_se_informa_antes_de_empezar_y_tras_cada_firma(pdf_tres_firmas_con_crl, cadena_con_crl, caplog):
+    caplog.set_level("INFO", logger="validacion")
+    avances = []
+    resultado = validacion.validar_pdf(
+        pdf_tres_firmas_con_crl,
+        permitir_red=False,
+        raices_extra=[cadena_con_crl[2]],
+        progreso=lambda hechas, total: avances.append((hechas, total)),
+    )
+    assert avances == [(0, 3), (1, 3), (2, 3), (3, 3)]
+    _sin_revocacion_pero_integras(resultado)
+    # Una línea al final con la cantidad de firmas y el tiempo total.
+    (linea,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Validación terminada")]
+    assert re.search(r"3 firma\(s\) en \d+\.\d s", linea), linea
+
+
+def test_un_aviso_de_avance_que_falla_no_interrumpe_la_validacion(pdf_tres_firmas_con_crl, cadena_con_crl, caplog):
+    llamadas = []
+
+    def aviso_roto(hechas, total):
+        llamadas.append(hechas)
+        raise RuntimeError("la ventana se cerró")
+
+    resultado = validacion.validar_pdf(
+        pdf_tres_firmas_con_crl, permitir_red=False, raices_extra=[cadena_con_crl[2]], progreso=aviso_roto
+    )
+    _sin_revocacion_pero_integras(resultado)
+    assert llamadas == [0, 1, 2, 3]  # se sigue avisando: un fallo no apaga los demás avisos
+    assert "la ventana se cerró" in caplog.text

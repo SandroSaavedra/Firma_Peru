@@ -413,11 +413,21 @@ class _Validador:
     red y, si así se valida, sigue sin red con el resto del documento.
     """
 
-    def __init__(self, politica, permitir_red: bool, raices_extra):
+    def __init__(self, politica, permitir_red: bool, raices_extra, progreso=None):
         self.politica = politica
         self.sin_red = _contexto(False, raices_extra)
         self.en_linea = _contexto(True, raices_extra) if permitir_red else None
         self.limite = time.monotonic() + LIMITE_EN_LINEA
+        self.progreso = progreso
+
+    def _avisar(self, hechas: int, total: int) -> None:
+        """Informa el avance (`progreso(hechas, total)`); un aviso que falla no detiene la validación."""
+        if self.progreso is None:
+            return
+        try:
+            self.progreso(hechas, total)
+        except Exception as e:  # noqa: BLE001 - el avance es informativo
+            logger.warning("No se pudo informar el avance de la validación (%d de %d): %s", hechas, total, e)
 
     def _tiempo_en_linea(self) -> float | None:
         """Segundos que quedan para validar en línea, o None si ya se valida sin red."""
@@ -435,8 +445,14 @@ class _Validador:
 
     async def validar(self, firmas) -> list[dict]:
         self.en_linea_activa = self.en_linea is not None
+        total = len(firmas)
+        resultados = []
         try:
-            return [await self._una(emb) for emb in firmas]
+            self._avisar(0, total)
+            for emb in firmas:
+                resultados.append(await self._una(emb))
+                self._avisar(len(resultados), total)
+            return resultados
         finally:
             if self.en_linea is not None:
                 await self.en_linea.aclose()
@@ -491,11 +507,13 @@ def _ejecutar(corrutina):
             bucle.close()
 
 
-def validar_pdf(ruta, permitir_red: bool = True, raices_extra=None) -> list[dict]:
+def validar_pdf(ruta, permitir_red: bool = True, raices_extra=None, progreso=None) -> list[dict]:
     """
     Valida cada firma embebida. Devuelve [] si el PDF no tiene firmas.
     `permitir_red=False` evita consultas OCSP/CRL (útil sin conexión y en pruebas).
     Cada firma informa `revocacion`: "consultada" o "no_consultada".
+    `progreso(hechas, total)`, si se indica, se llama antes de la primera firma
+    (0, N) y después de cada una; si falla, se registra y la validación sigue.
     """
     with open(ruta, "rb") as f:
         reader = PdfFileReader(f, strict=False)
@@ -504,5 +522,8 @@ def validar_pdf(ruta, permitir_red: bool = True, raices_extra=None) -> list[dict
         firmas = reader.embedded_signatures
         if not firmas:
             return []
-        validador = _Validador(politica_de_cambios(reader), permitir_red, raices_extra)
-        return _ejecutar(validador.validar(firmas))
+        inicio = time.monotonic()
+        validador = _Validador(politica_de_cambios(reader), permitir_red, raices_extra, progreso)
+        resultado = _ejecutar(validador.validar(firmas))
+        logger.info("Validación terminada: %d firma(s) en %.1f s.", len(resultado), time.monotonic() - inicio)
+        return resultado

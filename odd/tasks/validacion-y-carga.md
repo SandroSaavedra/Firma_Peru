@@ -21,10 +21,12 @@ Two pre-existing bugs reported by the user on 2026-12-01, fixed on `fix/validaci
 ## Tasks
 - [x] T1 Validation does not hang or fail on CRL/OCSP timeouts + tests. Route: delegated writer (trigger: preparation reading of pyHanko certvalidator fetchers).
 - [x] T2 Drop uses the path and shows a loader + tests. Route: delegated writer, the same worker after T1 (trigger: preparation reading, 2+ files).
+- [x] T3 Validation shows progress ("Validando firma X de N…") + tests. Authorized by the user 2026-12-01 (option chosen over optimizing pyHanko's diff analysis). Route: delegated writer (trigger: 2+ non-trivial files).
 
 ## Acceptance criteria
 - With a fetcher that times out, `validar_pdf` returns, within a bounded time, every signature with its normal integrity and trust result. The revocation status is reported as not checked, not "No se pudo validar".
 - A dropped PDF with `pywebviewFullPath` opens by path (log shows the path, not "bytes, copia temporal"). The overlay disappears on drop and a loader is visible until the document is shown.
+- While validating, the UI shows "Validando firma X de N…" with a progress bar; progress from an older validation never overwrites the current one.
 
 ## Checks
 - `python -m pytest -q`
@@ -66,9 +68,18 @@ Two pre-existing bugs reported by the user on 2026-12-01, fixed on `fix/validaci
   - Drop a PDF onto an open dialog or a notice (outside the overlay). It still opens, by path through the `document` handler.
   - Drop a file from a source without a path (e.g. from inside a ZIP in Explorer). It opens by bytes with the loader showing.
 
+### T3 (delegated writer) — files: `validacion.py`, `app.py`, `ui/app.js`, `ui/estilos.css`, `tests/test_validacion.py`, `tests/test_app.py`, `tests/test_interfaz.py`
+- Approach:
+  - `validar_pdf(..., progreso=None)`: `_Validador.validar` calls `progreso(hechas, total)` with (0, N) before the first signature and (k, N) after each one. A callback that raises is logged (WARNING "No se pudo informar el avance de la validación…") and validation goes on; results and the T1 network logic are unchanged. One INFO line at the end: "Validación terminada: N firma(s) en S s."
+  - `Api.validar(ruta=None, id_validacion=None)` and `Api.elegir_y_validar(id_validacion=None)` push `{"id", "hechas", "total"}` with `evaluate_js("window.firmador && window.firmador.progresoValidacion(...)")` once per signature (`_emitir_progreso_validacion`, like `_emitir_progreso` for batches); no window or a failing `evaluate_js` is ignored (DEBUG log).
+  - UI: `validar()`/`validarOtro()` number each validation (`validacionActual`) and pass the number to Python; `progresoValidacion` ignores any other number, and a stale final result is not shown either. The panel shows "Validando firmas…", then "Validando firma X de N…" (X = done + 1, capped at N) with the existing `.progreso` bar (`.validar-progreso`, `role="progressbar"`), plus the note "Con muchas firmas puede tardar varios minutos, y más si se consulta la revocación en línea." For "Elegir otro PDF…" the indicator appears with the first progress event (after the file is chosen); cancelling the dialog restores the previous number so a validation still running is not left hanging.
+- RED (before the change): `test_el_avance_se_informa_antes_de_empezar_y_tras_cada_firma`, `test_un_aviso_de_avance_que_falla_no_interrumpe_la_validacion` (TypeError: unexpected keyword `progreso`); `test_validar_envia_el_avance_a_la_interfaz`, `test_elegir_y_validar_envia_el_avance_con_su_identificador` (test_app.py); `test_python_puede_enviar_el_avance_de_la_validacion` failed and `test_validar_muestra_validando_firma_x_de_n_con_barra`, `test_el_avance_de_una_validacion_anterior_no_pisa_la_actual`, `test_elegir_otro_pdf_muestra_el_avance_con_su_identificador`, `test_cancelar_elegir_otro_pdf_no_deja_colgada_la_validacion_en_curso` errored (test_interfaz.py; the "validación" section of `ui/app.js` runs in node with a minimal DOM). `test_validar_sin_ventana_o_con_ventana_que_falla_no_se_interrumpe` passed before and after (guard).
+- GREEN: `python -m pytest -q`: 510 passed in 22.82s; `node --check ui/app.js`: OK.
+- Manual (user): validate the 75-signature part. The panel shows "Validando firma 1 de 75…" within a few seconds and the bar advances once per signature; the log ends with "Validación terminada: 75 firma(s) en … s." Start another validation (or open another document while on "Validar") mid-way: the panel shows only the new one's progress. Click "Elegir otro PDF…" during a validation and cancel the dialog: the running validation keeps advancing and shows its result.
+
 ## Next step
-Parent: commit T1 and T2 separately; decide on a follow-up for the diff-analysis time with many signatures (progress or optimization).
+Parent: commit T3; then the user runs the manual checks (T1, T2, T3) and decides on the PR to `main`.
 
 ## Commits
 - T1 `db05ec4`, T2 `d7b884d` (parent spot check: `python -m pytest -q` -> `500 passed`; `node --check ui/app.js` OK).
-- Open follow-up: validating many signatures takes minutes (diff analysis, no progress shown); waiting for the user decision.
+- Follow-up resolved by T3 (progress shown; the diff-analysis time itself is unchanged). T3 commit: pending (parent).
