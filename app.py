@@ -591,15 +591,18 @@ class Api:
         """
         Archivo soltado sobre la ventana. Si pywebview entrega la ruta completa
         se usa (el PDF firmado queda junto al original). Si no, la interfaz lee
-        el archivo y lo envía como bytes (`abrir_bytes_*`); por eso aquí no se
-        avisa de nada cuando falta la ruta.
+        el archivo y lo envía como bytes (`abrir_bytes_*`).
+
+        Siempre se responde a la interfaz, también con [] cuando no hay rutas
+        de PDF: la interfaz espera esta respuesta para decidir entre la ruta y
+        los bytes, en lugar de adivinar con un temporizador.
         """
         archivos = (evento or {}).get("dataTransfer", {}).get("files", []) or []
         rutas = [f.get("pywebviewFullPath") for f in archivos if isinstance(f, dict) and f.get("pywebviewFullPath")]
         logger.info("Soltar: %d archivo(s) recibido(s), %d con pywebviewFullPath.", len(archivos), len(rutas))
         pdfs = [r for r in rutas if r.lower().endswith(".pdf")]
-        if self._ventana is None or not pdfs:
-            return  # la interfaz ya avisó si no es PDF, o usará la lectura por bytes
+        if self._ventana is None:
+            return
         self._ventana.evaluate_js(f"window.firmador && window.firmador.alSoltar({json.dumps(pdfs)})")
 
     # --- DNIe -------------------------------------------------------------
@@ -1615,8 +1618,13 @@ class Api:
 
     # --- validación -------------------------------------------------------
 
-    def validar(self, ruta: str | None = None) -> dict:
-        """Valida las firmas del PDF indicado o, si no se indica, del abierto."""
+    def validar(self, ruta: str | None = None, id_validacion=None) -> dict:
+        """
+        Valida las firmas del PDF indicado o, si no se indica, del abierto. El
+        avance («Validando firma X de N») llega a la interfaz con
+        `progresoValidacion` y el `id_validacion` que eligió la interfaz, para
+        que descarte el avance de una validación anterior.
+        """
         nombre = None
         visible = ruta
         if not ruta:
@@ -1625,8 +1633,12 @@ class Api:
             ruta = self._pdf["archivo"]
             nombre = self._pdf["nombre"]
             visible = self._pdf["ruta"] or nombre
+
+        def progreso(hechas: int, total: int):
+            self._emitir_progreso_validacion({"id": id_validacion, "hechas": hechas, "total": total})
+
         try:
-            firmas = validar_pdf(ruta)
+            firmas = validar_pdf(ruta, progreso=progreso)
         except FileNotFoundError:
             return {"ok": False, "mensaje": "No se encontró el archivo."}
         except Exception as e:  # noqa: BLE001
@@ -1634,7 +1646,7 @@ class Api:
             return {"ok": False, "mensaje": f"No se pudo validar el PDF: {e}"}
         return {"ok": True, "ruta": str(visible), "nombre": nombre or Path(ruta).name, "firmas": firmas}
 
-    def elegir_y_validar(self) -> dict:
+    def elegir_y_validar(self, id_validacion=None) -> dict:
         if self._ventana is None:
             return {"ok": False, "mensaje": "La ventana no está disponible."}
         seleccion = self._ventana.create_file_dialog(
@@ -1642,7 +1654,16 @@ class Api:
         )
         if not seleccion:
             return {"ok": False, "cancelado": True}
-        return self.validar(seleccion[0])
+        return self.validar(seleccion[0], id_validacion)
+
+    def _emitir_progreso_validacion(self, datos: dict):
+        """Una vez por firma (segundos entre una y otra): no satura el puente con la interfaz."""
+        if self._ventana is None:
+            return
+        try:
+            self._ventana.evaluate_js(f"window.firmador && window.firmador.progresoValidacion({json.dumps(datos)})")
+        except Exception:  # noqa: BLE001 - el avance es informativo
+            logger.debug("No se pudo enviar el avance de la validación", exc_info=True)
 
     # --- archivos generados -----------------------------------------------
 
@@ -1738,12 +1759,24 @@ def _al_iniciar(ventana, api: Api):
     try:
         from webview.dom import DOMEventHandler
 
-        documento = ventana.dom.document
-        # stop_propagation=False: si se detiene aquí, el «drop» nunca llega a los
-        # listeners de `window` en app.js y el aviso de arrastre queda congelado.
-        documento.events.dragover += DOMEventHandler(lambda e: None, True, False, debounce=500)
-        documento.events.drop += DOMEventHandler(api._al_soltar, True, False)
-        logger.info("Arrastrar y soltar: controladores dragover/drop registrados en el documento.")
+        # pywebview serializa el evento completo antes de enviarlo a Python,
+        # incluidos `target` y `currentTarget` con todo su subárbol del DOM: en
+        # `document` es toda la interfaz (cientos de ms y MB de JSON en cada
+        # «drop», más con un documento abierto), y bloquea el hilo de la interfaz.
+        # Durante el arrastre la capa #capa-soltar cubre la ventana y recibe el
+        # «drop» (estilos.css), así se serializa solo la capa. Detiene la
+        # propagación para que el controlador de `document`, que queda para lo
+        # que se suelte fuera de la capa, no se ejecute también. Los listeners de
+        # app.js están en la fase de captura de `window` y corren antes.
+        capa = ventana.dom.get_element("#capa-soltar")
+        if capa is not None:
+            capa.events.dragover += DOMEventHandler(lambda e: None, True, True, debounce=500)
+            capa.events.drop += DOMEventHandler(api._al_soltar, True, True)
+        ventana.dom.document.events.drop += DOMEventHandler(api._al_soltar, True, False)
+        logger.info(
+            "Arrastrar y soltar: controladores registrados (capa de soltar: %s; documento: drop).",
+            "sí" if capa is not None else "no",
+        )
     except Exception:  # noqa: BLE001 - sin arrastrar y soltar sigue el botón «Abrir»
         logger.warning("Arrastrar y soltar no disponible", exc_info=True)
         ventana.evaluate_js("window.firmador && window.firmador.sinArrastrar()")

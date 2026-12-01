@@ -1150,3 +1150,159 @@ def test_documento_firmado_largo_se_rechaza_sin_abrir_la_llave(api, tmp_path, se
     assert llaves == [] and sesion_con_pin == []  # ni la llave ni el PIN se usaron
     assert not (tmp_path / "expediente_firmado_firmado").exists()
     assert not (tmp_path / "expediente_firmado_firmado.pdf").exists()
+
+
+# --- arrastrar y soltar: Python siempre responde y escucha en la capa de soltar ---
+
+
+class _Eventos:
+    """`element.events` de pywebview: `events.drop += DOMEventHandler(...)` guarda el controlador."""
+
+    def __init__(self):
+        self.registrados = {}
+
+    def __getattr__(self, nombre):
+        if nombre.startswith("_"):
+            raise AttributeError(nombre)
+        eventos = self
+
+        class _Evento:
+            def __iadd__(self, controlador):
+                eventos.registrados.setdefault(nombre, []).append(controlador)
+                return self
+
+        return _Evento()
+
+    def __setattr__(self, nombre, valor):
+        if nombre == "registrados":
+            object.__setattr__(self, nombre, valor)
+        # `events.drop += h` reasigna el atributo: ya quedó guardado en __iadd__
+
+
+class _Elemento:
+    def __init__(self):
+        self.events = _Eventos()
+
+
+class _Dom:
+    def __init__(self):
+        self.document = _Elemento()
+        self.elementos = {"#capa-soltar": _Elemento()}
+
+    def get_element(self, selector):
+        return self.elementos.get(selector)
+
+
+class _VentanaConDom(VentanaFalsa):
+    def __init__(self):
+        super().__init__(None)
+        self.dom = _Dom()
+        self.js = []
+
+    def evaluate_js(self, codigo):
+        self.js.append(codigo)
+
+
+def _rutas_enviadas(ventana):
+    assert ventana.js, "Python no respondió a la interfaz"
+    return json.loads(re.search(r"alSoltar\((.*)\)", ventana.js[-1]).group(1))
+
+
+def test_soltar_sin_ruta_responde_lista_vacia_para_leer_por_bytes_sin_esperar(api):
+    """Sin pywebviewFullPath la interfaz debe saberlo enseguida (no esperar un temporizador)."""
+    a = api
+    ventana = _VentanaConDom()
+    a._asignar_ventana(ventana)
+    a._al_soltar({"dataTransfer": {"files": [{"name": "a.pdf"}]}})
+    assert _rutas_enviadas(ventana) == []
+
+
+def test_soltar_con_ruta_envia_la_ruta_completa(api):
+    a = api
+    ventana = _VentanaConDom()
+    a._asignar_ventana(ventana)
+    a._al_soltar({"dataTransfer": {"files": [{"name": "a.pdf", "pywebviewFullPath": r"C:\x\a.pdf"}]}})
+    assert _rutas_enviadas(ventana) == [r"C:\x\a.pdf"]
+
+
+def test_soltar_se_escucha_en_la_capa_de_soltar_y_no_serializa_todo_el_documento(api):
+    """
+    pywebview serializa el evento completo (target, currentTarget y sus subárboles
+    del DOM) antes de enviarlo a Python. En la capa de soltar (cubre la ventana
+    durante el arrastre) eso es pequeño; en `document` es toda la interfaz.
+    La capa detiene la propagación para que el controlador de `document` (que
+    queda para soltar fuera de la capa) no vuelva a serializar todo.
+    """
+    a = api
+    ventana = _VentanaConDom()
+    app._al_iniciar(ventana, a)
+    capa = ventana.dom.elementos["#capa-soltar"].events.registrados
+    (drop_capa,) = capa["drop"]
+    assert drop_capa.callback == a._al_soltar
+    assert drop_capa.prevent_default and drop_capa.stop_propagation
+    assert all(h.stop_propagation for h in capa.get("dragover", []))
+    documento = ventana.dom.document.events.registrados
+    assert "dragover" not in documento  # serializaba todo el documento cada 500 ms durante el arrastre
+    (drop_doc,) = documento["drop"]
+    assert drop_doc.callback == a._al_soltar
+
+
+# --- avance de la validación («Validando firma X de N») ------------------------
+
+
+@pytest.fixture
+def pdf_dos_firmas(tmp_path, pdf_multipagina, firmante):
+    from firma_pdf import OpcionesFirma, firmar_pdf
+
+    primera = tmp_path / "primera.pdf"
+    firmar_pdf(pdf_multipagina, primera, firmante, "PRUEBA", OpcionesFirma())
+    segunda = tmp_path / "segunda.pdf"
+    firmar_pdf(primera, segunda, firmante, "PRUEBA", OpcionesFirma(paginas="todas"))
+    return segunda
+
+
+def _avances_de_validacion(ventana):
+    datos = []
+    for codigo in ventana.js:
+        m = re.search(r"progresoValidacion\((.*)\)\s*$", codigo, re.S)
+        if m:
+            datos.append(json.loads(m.group(1)))
+    return datos
+
+
+def test_validar_envia_el_avance_a_la_interfaz(api, pdf_dos_firmas):
+    ventana = _VentanaConAvance()
+    api._asignar_ventana(ventana)
+    v = api.validar(str(pdf_dos_firmas), 7)
+    assert v["ok"] and len(v["firmas"]) == 2
+    assert _avances_de_validacion(ventana) == [
+        {"id": 7, "hechas": 0, "total": 2},
+        {"id": 7, "hechas": 1, "total": 2},
+        {"id": 7, "hechas": 2, "total": 2},
+    ]
+
+
+def test_elegir_y_validar_envia_el_avance_con_su_identificador(api, pdf_dos_firmas):
+    class _VentanaQueElige(_VentanaConAvance):
+        def create_file_dialog(self, tipo, **opciones):
+            return [str(pdf_dos_firmas)]
+
+    ventana = _VentanaQueElige()
+    api._asignar_ventana(ventana)
+    v = api.elegir_y_validar(3)
+    assert v["ok"] and len(v["firmas"]) == 2
+    assert [a["id"] for a in _avances_de_validacion(ventana)] == [3, 3, 3]
+
+
+def test_validar_sin_ventana_o_con_ventana_que_falla_no_se_interrumpe(api, pdf_dos_firmas):
+    assert api._ventana is None
+    v = api.validar(str(pdf_dos_firmas))
+    assert v["ok"] and len(v["firmas"]) == 2
+
+    class _VentanaRota(VentanaFalsa):
+        def evaluate_js(self, codigo):
+            raise RuntimeError("la ventana se cerró")
+
+    api._asignar_ventana(_VentanaRota(None))
+    v = api.validar(str(pdf_dos_firmas))
+    assert v["ok"] and len(v["firmas"]) == 2
