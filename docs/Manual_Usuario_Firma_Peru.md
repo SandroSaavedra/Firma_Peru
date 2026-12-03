@@ -5,9 +5,21 @@
 | Dato | Valor |
 | --- | --- |
 | Versión de la aplicación | 1.2.9 |
-| Edición del manual | 2.0 |
+| Edición del manual | 2.4 |
 | Fecha | 20 de noviembre de 2026 |
-| Reemplaza a | Manual de usuario v1.0 (aplicación 1.0.0, 18 de noviembre de 2026) |
+| Actualiza | Edición 2.3 de este manual |
+
+---
+
+## Inicio rápido
+
+1. Instale los componentes del DNIe necesarios para este equipo y después Firma Perú; conecte el lector con el DNIe ([instalación](#3-descarga-e-instalación)).
+2. Abra el PDF con **Agregar PDFs** y compruebe que el panel indique **DNIe listo para firmar**.
+3. Revise el tipo de sello y su posición en las páginas; use **Aplicar a todas las páginas** si deben compartirla.
+4. Pulse **Firmar documento**, escriba el PIN cuando se solicite y espere a que termine el proceso.
+5. Abra el archivo generado y revise que las páginas y los sellos correspondan al documento esperado.
+
+> **Si va a agregar una segunda firma**, siga primero el [procedimiento para el segundo profesional](#11-segunda-firma-firma-del-segundo-profesional). Si el PDF original supera las 75 páginas, necesitará las partes firmadas por el primer profesional.
 
 ---
 
@@ -24,11 +36,10 @@
 9. [Documentos de más de 75 páginas: firma en partes](#9-documentos-de-más-de-75-páginas-firma-en-partes)
 10. [Firmar varios documentos (cola)](#10-firmar-varios-documentos-cola)
 11. [Segunda firma: firma del segundo profesional](#11-segunda-firma-firma-del-segundo-profesional)
-12. [Abrir y validar el documento firmado](#12-abrir-y-validar-el-documento-firmado)
-13. [Problemas frecuentes](#13-problemas-frecuentes)
-14. [Registro de diagnóstico](#14-registro-de-diagnóstico)
-15. [Buenas prácticas](#15-buenas-prácticas)
-16. [Referencia](#16-referencia)
+12. [Problemas frecuentes](#12-problemas-frecuentes)
+13. [Registro de diagnóstico](#13-registro-de-diagnóstico)
+14. [Buenas prácticas](#14-buenas-prácticas)
+15. [Referencia](#15-referencia)
 
 ---
 
@@ -39,9 +50,8 @@ Firma Perú es una aplicación de escritorio para Windows que:
 - abre documentos PDF;
 - coloca un sello visible de firma o de visto bueno;
 - firma digitalmente **cada página** del documento con el certificado del DNIe;
-- valida las firmas de un PDF.
 
-Funciona sin conexión a internet porque el visor de PDF va incluido.
+Puede abrir y firmar PDF sin conexión a internet porque el visor va incluido.
 
 Este manual cubre la versión **1.2.9**. Abarca desde la instalación hasta la firma del primer y del segundo profesional, y la comprobación del resultado.
 
@@ -57,23 +67,35 @@ Este manual cubre la versión **1.2.9**. Abarca desde la instalación hasta la f
 ## 2. Requisitos previos
 
 - Windows 10 u 11 de 64 bits.
-- Runtime WebView2 de Microsoft. Windows 11 ya lo trae.
+- Runtime WebView2 de Microsoft instalado.
 - Un lector de tarjetas inteligentes compatible.
-- El software del DNIe de RENIEC instalado. Para el DNIe 3.0 se necesita además el controlador de RENIEC, que incluye el módulo de IDEMIA.
+- Para la instalación descrita en este manual, los dos componentes suministrados para el DNIe: `RENIEC-DNIe` e `idplug-classic-4.6.1-Peru-es-64bits` (IDPlug, controlador para DNIe V3 en Windows de 64 bits). Otros modelos de DNIe pueden requerir controladores distintos.
 - Un DNIe con el certificado de firma vigente y su PIN de firma digital.
 - El instalador `FirmaPeru-Setup-1.2.9.exe`.
 - Los documentos PDF en su versión definitiva.
 
-> **Importante:** la instalación no requiere permisos de administrador. Que el lector, los controladores y el certificado funcionen depende de cada equipo.
+> **Importante:** Firma Perú se instala sin permisos de administrador. La instalación de los componentes del DNIe puede requerirlos, según la configuración del equipo. Que el lector, los controladores y el certificado funcionen depende de cada equipo.
 
 ---
 
 ## 3. Descarga e instalación
 
+### 3.1 Preparar los componentes del DNIe
+
+Para **este equipo y los instaladores suministrados**, instale ambos componentes antes de Firma Perú:
+
+1. Compruebe que el equipo usa Windows de 64 bits y que dispone de los instaladores `RENIEC-DNIe` e `idplug-classic-4.6.1-Peru-es-64bits` entregados para su DNIe.
+2. Ejecute el instalador **RENIEC-DNIe** y siga sus indicaciones hasta terminar.
+3. Ejecute **idplug-classic-4.6.1-Peru-es-64bits** y complete la instalación de IDPlug.
+4. Si cualquiera de los instaladores solicita reiniciar Windows, hágalo antes de abrir Firma Perú.
+
+La numeración `4.6.1` identifica el paquete suministrado para esta instalación; **no significa que sea la versión necesaria para todos los DNIe**. Para comprobar qué controlador corresponde a su versión de tarjeta, consulte la [página oficial del DNI electrónico de RENIEC](https://identidad.reniec.gob.pe/dni-electronico), que distingue los controladores para DNIe V1/V2 y V3. No instale un controlador de otra versión solo por coincidir el nombre.
+
+### 3.2 Instalar Firma Perú
+
 1. **Descargar el instalador.** Abra la página de publicaciones del proyecto: <https://github.com/SandroSaavedra/Firma_Peru/releases>. En la versión 1.2.9, dentro de **Assets**, descargue `FirmaPeru-Setup-1.2.9.exe`. No descargue los archivos de código fuente.
 2. **Ejecutar el archivo.** Haga doble clic en el archivo descargado.
-3. **Aviso de seguridad de Windows.** El instalador no está firmado digitalmente. Por eso Windows SmartScreen puede mostrar «Windows protegió su PC». Si es así, pulse **Más información** y luego **Ejecutar de todas formas**.
-   > **Precaución:** antes de continuar, confirme que el archivo viene de la publicación oficial indicada.
+3. **Aviso de seguridad de Windows.** El instalador no está firmado digitalmente. Por eso Windows SmartScreen puede mostrar «Windows protegió su PC». Antes de continuar, confirme que descargó el archivo de la publicación oficial indicada y siga las políticas de seguridad de su organización. Si el origen es confiable y está autorizado a instalarlo, pulse **Más información** y luego **Ejecutar de todas formas**.
 4. **Configurar tareas adicionales.** Si lo desea, marque **Crear un acceso directo en el escritorio**. Luego pulse **Siguiente**.
 5. **Instalar.** Revise el resumen y pulse **Instalar**. No cierre la ventana mientras dure la instalación.
 6. **Finalizar.** Deje marcada **Ejecutar Firma Perú** si quiere abrirla de inmediato. Luego pulse **Finalizar**.
@@ -98,15 +120,23 @@ Qué hace el instalador:
 
 La pantalla principal tiene estas áreas:
 
+Las figuras de este manual son capturas de la aplicación en funcionamiento. Los PDF mostrados son ejemplos ficticios; las áreas con datos del certificado se excluyeron de las capturas.
+
 | Área | Para qué sirve |
 | --- | --- |
-| Pestañas **Firmar** y **Validar firmas** | Cambiar entre firmar documentos y revisar las firmas de un PDF. |
+| Pestaña **Firmar** | Preparar el PDF y comenzar la firma. |
 | Botón **Agregar PDFs** | Abrir uno o varios PDF. También se puede usar `Ctrl+O` o arrastrar los archivos a la ventana. |
 | Lista **Documentos (N)** | Muestra los documentos cargados con su número de páginas, la marca «ya firmado» si ya tienen firmas y su estado. |
 | Visor | Muestra las miniaturas, la página a la vista, el zoom y la vista previa del sello. |
 | Panel de configuración | Tipo de firma, motivo, lugar, posición del sello y destino. |
 | Estado del DNIe | Indica si la tarjeta y el certificado están listos para firmar. |
 | Botón **ⓘ** | Muestra la versión instalada y la ruta del registro de diagnóstico. |
+
+La figura 1 muestra la pantalla antes de agregar un documento.
+
+![Pantalla inicial de Firma Perú con el botón Abrir PDF](images/manual/01-inicio.png)
+
+*Figura 1. Pantalla inicial y acceso para abrir un PDF.*
 
 Atajos de teclado:
 
@@ -124,6 +154,12 @@ Atajos de teclado:
 1. **Cargar el archivo.** Use **Agregar PDFs** o `Ctrl+O`. También puede arrastrar el PDF a la ventana.
 2. **Esperar la lectura.** El documento aparece en la lista **Documentos** con una barra de carga. Un PDF grande, de varios cientos de páginas, puede tardar en abrir.
 3. **Revisar el documento.** Use las miniaturas, la navegación, el zoom y el campo de número de página para decidir dónde irá el sello.
+
+En la figura 2 se ve un PDF ficticio abierto, con su lista de páginas y controles de navegación.
+
+![PDF de ejemplo abierto con miniaturas y controles de navegación](images/manual/02-documento.png)
+
+*Figura 2. Documento de ejemplo cargado en el visor.*
 
 Comportamiento de la lista:
 
@@ -151,6 +187,12 @@ Comportamiento de la lista:
 
 **Sello visible en** viene marcado en **Firma real en cada página**, el único modo disponible. Cada página recibe su propia firma digital y su sello, igual que un visado folio por folio en papel. Las otras dos opciones aparecen con candado.
 
+La figura 3 muestra el modo disponible y las opciones de firma.
+
+![Panel de opciones con Firma real en cada página y Campo de firma en](images/manual/03-opciones.png)
+
+*Figura 3. Opciones de firma y selección de la página.*
+
 ### 6.3 Posición del sello
 
 - **Mover el sello:** arrástrelo sobre la vista previa o use las flechas del teclado. El tamaño es fijo. Si el sello no cabe en la posición elegida, se desplaza hasta quedar dentro de la página.
@@ -158,6 +200,12 @@ Comportamiento de la lista:
 - **Aplicar a todas las páginas:** usa la posición de la página a la vista en todo el documento.
 - **Aplicar a todos los documentos:** copia esa posición a todos los documentos de la lista y la deja como predeterminada.
 - **Páginas horizontales o rotadas:** en una página que se ve horizontal, como un A3 apaisado, el sello va en vertical en el margen derecho. La vista previa lo muestra tal como quedará.
+
+Los botones para aplicar la posición se muestran en la figura 4.
+
+![Controles para aplicar la posición del sello y elegir el destino](images/manual/04-posicion.png)
+
+*Figura 4. Alcance de la posición del sello y destino de guardado.*
 
 ### 6.4 Dónde se guarda
 
@@ -186,7 +234,7 @@ El panel del DNIe indica si hay lector, tarjeta y certificado disponibles. Solo 
 2. **Iniciar la firma.** Pulse **Firmar documento** o `Ctrl+Enter`.
 3. **Ingresar el PIN.** Escriba el PIN de firma en el cuadro de la aplicación. Se pide **una sola vez** por documento. En un lote se pide una sola vez para todos los documentos.
 4. **Esperar.** Se muestra «Firmando página X de N». Cada página es una firma completa en la tarjeta, así que un documento largo tarda varios minutos.
-5. **Confirmar el resultado.** Se muestra la ruta del PDF firmado y los botones **Abrir PDF firmado**, **Mostrar en carpeta** y **Validar firma**.
+5. **Confirmar el resultado.** Se muestra la ruta del PDF firmado y los botones **Abrir PDF firmado** y **Mostrar en carpeta**.
 
 Sobre el PIN:
 
@@ -203,12 +251,7 @@ Sobre la cancelación:
 
 ## 9. Documentos de más de 75 páginas: firma en partes
 
-Con cientos de firmas en un mismo archivo, los lectores de PDF dejan de validarlas bien. En pruebas con un expediente de 597 páginas:
-
-- Acrobat se quedaba «cargando» o marcaba firmas como «modificado o dañado».
-- ReFirma ni siquiera listaba las firmas.
-
-Con hasta 150 firmas por archivo, ambos validaron todas.
+La división evita generar un único archivo con cientos de firmas, que algunos lectores de PDF pueden tardar mucho en abrir o mostrar correctamente.
 
 Por eso, si un documento **sin firmas** tiene más de 75 páginas, la aplicación hace lo siguiente:
 
@@ -241,9 +284,15 @@ Detalles de la firma en partes:
 3. Pulse **Firmar N documentos**. El PIN se pide una vez para todo el lote y los documentos se firman uno tras otro.
 4. Al final se muestra un resumen de firmados, con error y omitidos, junto con **Abrir carpeta** y **Firmar más documentos**. Este último quita de la lista los ya firmados.
 
+La figura 5 muestra dos documentos ficticios pendientes en la cola; no se realizó ninguna firma para crear esta captura.
+
+![Dos PDF de ejemplo pendientes en la lista Documentos](images/manual/05-cola.png)
+
+*Figura 5. Cola con dos documentos antes de firmar.*
+
 Qué pasa si algo se interrumpe:
 
-- **Cancelar** se detiene antes del documento siguiente.
+- **Cancelar** detiene la firma antes de la siguiente página: el documento en curso no se guarda y los documentos que faltan no se procesan.
 - **Se cancela el cuadro del PIN o se agota el tiempo:** el lote se detiene. El documento en curso **no se guarda** y los que faltan quedan **Pendiente**.
 - **PIN incorrecto o bloqueado:** el lote se detiene de inmediato.
 - **Otro error:** ese documento queda con **Error** y se sigue con el siguiente.
@@ -254,7 +303,7 @@ Qué pasa si algo se interrumpe:
 
 ## 11. Segunda firma: firma del segundo profesional
 
-El segundo profesional firma los PDF que ya firmó el primero. La nueva firma se agrega sin modificar lo anterior, así que **las firmas del primer profesional siguen siendo válidas**. Al validar, aparecen con modificaciones «permitidas».
+El segundo profesional firma los PDF que ya firmó el primero. En los documentos compatibles con esta versión, la nueva firma se agrega como una revisión posterior sin reemplazar el archivo recibido. Hay excepciones para documentos antiguos o certificados, indicadas en el [apartado 11.4](#114-casos-que-no-se-pueden-firmar).
 
 ### 11.1 Recomendación: agregar y firmar de un archivo a la vez
 
@@ -288,7 +337,7 @@ Firmando de a uno, cada archivo se termina y se guarda antes de empezar el sigui
 5. **Firmar.** Pulse **Firmar documento** y escriba el PIN.
    - Si Windows pide el PIN en cada página, escríbalo y pulse **Aceptar** en cada cuadro.
    - No cancele ninguno y no deje el equipo desatendido mientras firma.
-6. **Comprobar el resultado.** Espere el mensaje de documento firmado. Pulse **Validar firma** o abra el PDF y revise que estén las firmas de ambos profesionales.
+6. **Comprobar el resultado.** Espere el mensaje de documento firmado. Abra el PDF generado y revise que estén los sellos de ambos profesionales en las páginas previstas.
 7. **Cerrar el documento.** Pulse **×** o `Ctrl+W`.
 8. **Pasar al siguiente archivo.** Repita desde el paso 2 hasta firmar todos.
 
@@ -306,29 +355,16 @@ El archivo recibido no se modifica: la segunda firma siempre genera un archivo n
 | Caso | Qué hace la aplicación | Qué hacer |
 | --- | --- | --- |
 | PDF ya firmado con **más de 75 páginas** | Si lo abre solo, avisa antes de pedir el PIN: «Este PDF ya tiene firmas y más de 75 hojas: no se puede dividir sin invalidarlas. Pida al primer firmante el expediente dividido en partes.». En un lote, ese documento queda con **Error** después de pedir el PIN. | Pida al primer profesional las partes de 75 páginas y fírmelas de a una. |
-| Documento firmado **«en todas las páginas» con una versión anterior** de la aplicación | Acrobat marca la firma anterior como «NO ES VÁLIDA – el documento se ha modificado» en cuanto se agrega otra firma. | No le agregue firmas. El primer profesional debe volver a firmar el PDF original con la versión 1.2.9. |
+| Documento firmado **«en todas las páginas» con una versión anterior** de la aplicación | Agregar una firma puede afectar la firma anterior. | No le agregue firmas. El primer profesional debe volver a firmar el PDF original con la versión 1.2.9. |
 | Documento **certificado** que no permite cambios | No lo firma. | Consulte con quien certificó el documento. Si la certificación permite cambios, el sello va solo en el campo de la nueva firma. |
 
 ---
 
-## 12. Abrir y validar el documento firmado
-
-1. **Ubicar el resultado.** En el mensaje de éxito, pulse **Abrir PDF firmado** o **Mostrar en carpeta**. Para documentos en partes, use **Abrir carpeta**.
-2. **Revisar los sellos.** Abra el PDF en un lector que muestre firmas digitales, como Adobe Acrobat Reader o ReFirma.
-3. **Consultar el estado.** Cada firma debe aparecer como **válida**. En un documento con dos firmantes, las firmas del primero muestran que hubo cambios posteriores permitidos. Esto es normal, porque corresponde a la segunda firma.
-4. **Validar en la aplicación.** Use **Validar firma** en el mensaje de resultado o la pestaña **Validar firmas**. Para cada firma se muestra:
-   - el firmante y la fecha;
-   - si el documento fue alterado;
-   - si hubo modificaciones posteriores;
-   - si el certificado es de confianza, según los certificados raíz de Windows.
-
----
-
-## 13. Problemas frecuentes
+## 12. Problemas frecuentes
 
 | Situación | Acción recomendada |
 | --- | --- |
-| «Windows protegió su PC» al instalar | Confirme el origen del instalador. Pulse **Más información** y luego **Ejecutar de todas formas**. |
+| «Windows protegió su PC» al instalar | Compruebe que descargó el instalador de la publicación oficial y siga las políticas de su organización. Solo si confía en el archivo y está autorizado, pulse **Más información** y luego **Ejecutar de todas formas**. |
 | «DNIe no disponible» | Revise la conexión del lector, la inserción del DNIe, los controladores y el software de RENIEC. Luego pulse actualizar. |
 | Windows pide el PIN en cada página | Escriba el PIN en cada cuadro sin cancelar. Firme **de un archivo a la vez** ([apartado 11](#11-segunda-firma-firma-del-segundo-profesional)). Con el DNIe 3.0, instale el controlador de RENIEC con el módulo de IDEMIA. |
 | En la segunda firma, un lote de varios archivos deja páginas o documentos sin firmar | Vuelva a firmarlos **de un archivo a la vez**. Los documentos que quedaron como **Pendiente** no se guardaron firmados. |
@@ -339,11 +375,11 @@ El archivo recibido no se modifica: la segunda firma siempre genera un archivo n
 | El documento tarda en abrir | Espere a que termine la carga. Los PDF de cientos de páginas tardan más. |
 | El sello queda en un lugar incorrecto o tapa otro sello | Revise la página, mueva el sello y use **Aplicar a todas las páginas** antes de firmar. |
 | No encuentra el archivo generado | Use **Mostrar en carpeta** o **Abrir carpeta**, o revise el destino elegido. |
-| Algo falla y necesita soporte | Envíe el archivo `firmador.log` ([apartado 14](#14-registro-de-diagnóstico)). |
+| Algo falla y necesita soporte | Envíe el archivo `firmador.log` ([apartado 13](#13-registro-de-diagnóstico)). |
 
 ---
 
-## 14. Registro de diagnóstico
+## 13. Registro de diagnóstico
 
 La aplicación guarda un registro en:
 
@@ -353,25 +389,26 @@ La aplicación guarda un registro en:
 
 - Anota cada paso de la firma: el documento abierto, dónde se guarda, el certificado usado, los pedidos de PIN, el código que devuelve la tarjeta y los errores.
 - **No contiene el PIN** ni el contenido de los documentos.
+- **Puede contener nombres y rutas de archivos, datos del certificado y detalles de errores.** Compártalo solo con el personal de soporte autorizado.
 - Para abrir la carpeta, use **Abrir registro de diagnóstico** (debajo del botón de firma) o **Abrir registro** en un mensaje de error. El botón **ⓘ** también muestra la ruta.
 - Al reportar un problema, envíe el archivo `firmador.log` e indique la hora aproximada en que ocurrió.
 
 ---
 
-## 15. Buenas prácticas
+## 14. Buenas prácticas
 
 - Firme solo documentos en su versión definitiva y revise que sea el documento correcto.
 - Compruebe que aparece **DNIe listo para firmar** antes de empezar.
-- **Segundo profesional:** agregue y firme **de un archivo a la vez**, y valide cada resultado antes de seguir con el próximo.
+- **Segundo profesional:** agregue y firme **de un archivo a la vez**, y revise cada PDF generado antes de seguir con el próximo.
 - No tape títulos, tablas, firmas ni el sello del otro profesional.
 - No cancele los cuadros de PIN durante una firma y no deje el equipo desatendido mientras firma.
 - Entregue al segundo profesional las **partes** de los documentos largos, nunca el original de más de 75 páginas ya firmado.
-- Conserve los PDF firmados y verifique su estado en un lector compatible.
+- Conserve los PDF firmados y compruebe que puede abrirlos y leerlos.
 - No comparta el PIN. Escríbalo solo en el cuadro de la aplicación o en el cuadro de Seguridad de Windows.
 
 ---
 
-## 16. Referencia
+## 15. Referencia
 
 - **Descarga:** <https://github.com/SandroSaavedra/Firma_Peru/releases> (`FirmaPeru-Setup-1.2.9.exe`).
 - **Versión instalada:** se consulta con el botón **ⓘ** de la aplicación.
