@@ -43,4 +43,5 @@ Log evidence (2026-12-04, `firmador.log`): signing `EXP TEC NE-JUN-15 (1).pdf` (
 - RED (new tests before implementation): 16 failed, 484 passed.
 - GREEN: same command → 500 passed.
 - Independent verifier (high risk, RDD off): FAIL with one blocker — a retry that failed with a non-PIN code (e.g. SCARD_W_RESET_CARD) did not stop the session, so the next batch document presented the PIN again with no accepted signature in between. Plus a design note: after a failed retry the message invited an immediate new attempt.
+- Work-unit commit: `f54f134` (T1+T2+correction). Next: user tests the 597-page document with the real DNIe and shares `firmador.log`.
 - Correction (parent, inline): `_reintentar_pin` now re-raises the original PIN rejection on any retry failure (session stops, PIN zeroed); the failed-retry message warns that the DNIe may have lost attempts and not to repeat immediately; README updated. RED: 4 new dnie_cng tests + 2 message cases failed; GREEN: 504 passed.
