@@ -153,7 +153,7 @@ Atajos de teclado:
 
 1. **Cargar el archivo.** Use **Agregar PDFs** o `Ctrl+O`. También puede arrastrar el PDF a la ventana.
 2. **Esperar la lectura.** El documento aparece en la lista **Documentos** con una barra de carga. Un PDF grande, de varios cientos de páginas, puede tardar en abrir.
-3. **Revisar el documento.** Use las miniaturas, la navegación, el zoom y el campo de número de página para decidir dónde irá el sello.
+3. **Revisar el documento.** Use las miniaturas, la navegación, el zoom y el campo de número de página para decidir dónde irá el sello. Para acercar o alejar, también puede mantener `Ctrl` y girar la rueda del ratón sobre el documento.
 
 En la figura 2 se ve un PDF ficticio abierto, con su lista de páginas y controles de navegación.
 

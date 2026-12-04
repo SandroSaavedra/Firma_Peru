@@ -1023,6 +1023,26 @@ function cambiarZoom(direccion) {
   renderizar();
 }
 
+// Ctrl + rueda sobre la vista previa: zoom por pasos, como los botones + y −.
+// El desplazamiento se acumula para que un panel táctil (muchos eventos
+// pequeños) no salte un paso por evento. Sin Ctrl la rueda desplaza la página.
+// Con Ctrl siempre se evita el zoom de toda la ventana, haya documento o no.
+let ruedaZoomAcumulada = 0;
+
+function zoomConRueda(e) {
+  const RUEDA_POR_PASO = 50;
+  const PIXELES_POR_LINEA = 40;
+  if (!(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  if (!estado.doc) return;
+  const delta = e.deltaMode === 0 ? e.deltaY : e.deltaY * PIXELES_POR_LINEA;
+  if (Math.sign(delta) !== Math.sign(ruedaZoomAcumulada)) ruedaZoomAcumulada = 0;
+  ruedaZoomAcumulada += delta;
+  if (Math.abs(ruedaZoomAcumulada) < RUEDA_POR_PASO) return;
+  cambiarZoom(ruedaZoomAcumulada < 0 ? 1 : -1);
+  ruedaZoomAcumulada = 0;
+}
+
 function ajustarAncho() {
   if (!estado.doc) return;
   estado.zoom.ajuste = "ancho";
@@ -2547,6 +2567,7 @@ function iniciar() {
   el.btnMas.addEventListener("click", () => cambiarZoom(1));
   el.btnAjustar.addEventListener("click", ajustarAncho);
   el.btnPagina.addEventListener("click", ajustarPagina);
+  el.scroll.addEventListener("wheel", zoomConRueda, { passive: false });
   new ResizeObserver(() => {
     if (estado.zoom.ajuste) programarRender();
   }).observe(el.scroll);

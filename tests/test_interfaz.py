@@ -877,3 +877,61 @@ def test_las_firmas_previas_del_documento_son_solo_informativas():
     # El indicador «N firmas» junto al nombre ya no abre ninguna vista.
     assert re.search(r'<span class="chip chip-firmas" id="chip-firmas"', _html())
     assert "chipFirmas.addEventListener" not in _js()
+
+
+# --- zoom con Ctrl + rueda (se ejecuta en node con dobles) ------------------------
+
+def test_ctrl_rueda_sobre_la_vista_previa_esta_conectada():
+    # passive: false, para que preventDefault evite el zoom de toda la ventana.
+    cuerpo = _fuente_funcion(_js(), "iniciar")
+    assert re.search(r'el\.scroll\.addEventListener\("wheel", zoomConRueda, \{ passive: false \}\)', cuerpo)
+
+
+_ESCENARIO_RUEDA = r"""
+const estado = { doc: {} };
+const pasos = [];
+function cambiarZoom(direccion) { pasos.push(direccion); }
+let ruedaZoomAcumulada = 0;
+__FUNCION__
+function rueda(deltaY, ctrl, deltaMode = 0) {
+  const e = { deltaY, deltaMode, ctrlKey: ctrl, metaKey: false, prevenido: false, preventDefault() { this.prevenido = true; } };
+  zoomConRueda(e);
+  return e.prevenido;
+}
+const r = {};
+r.sinCtrlPrevenido = rueda(-100, false);
+r.pasosSinCtrl = pasos.length;
+r.ctrlPrevenido = rueda(-100, true);
+rueda(100, true);
+r.pasosRaton = pasos.splice(0);
+for (let i = 0; i < 10; i++) rueda(-10, true);
+r.pasosTactil = pasos.splice(0);
+rueda(-3, true, 1);
+r.pasosLineas = pasos.splice(0);
+estado.doc = null;
+r.sinDocPrevenido = rueda(-100, true);
+r.pasosSinDoc = pasos.length;
+console.log(JSON.stringify(r));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not on PATH")
+def test_ctrl_rueda_acerca_y_aleja_por_pasos():
+    script = _ESCENARIO_RUEDA.replace("__FUNCION__", _fuente_funcion(_js(), "zoomConRueda"))
+    salida = subprocess.run(
+        [shutil.which("node"), "--input-type=module", "-"],
+        input=script, capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    assert salida.returncode == 0, salida.stderr
+    r = json.loads(salida.stdout)
+    # Sin Ctrl la rueda desplaza la página como siempre.
+    assert r["sinCtrlPrevenido"] is False and r["pasosSinCtrl"] == 0
+    # Una muesca del ratón hacia arriba acerca un paso; hacia abajo aleja uno.
+    assert r["ctrlPrevenido"] is True
+    assert r["pasosRaton"] == [1, -1]
+    # Un panel táctil (muchos eventos pequeños) no salta un paso por evento.
+    assert r["pasosTactil"] == [1, 1]
+    # Desplazamiento en líneas (deltaMode 1) también cuenta.
+    assert r["pasosLineas"] == [1]
+    # Sin documento no hay zoom, pero tampoco se agranda toda la ventana.
+    assert r["sinDocPrevenido"] is True and r["pasosSinDoc"] == 0
