@@ -795,7 +795,7 @@ function aplicarATodasLasPaginas() {
   actualizarMarcasPropias();
   actualizarMotivoPanel();
   renderizarCola();
-  aviso("La posición y el motivo del sello se aplicaron a todas las páginas de este documento.");
+  aviso("Posición y motivo aplicados a todas las páginas.");
 }
 
 // La posición y el motivo de la página a la vista pasan a ser los comunes (la
@@ -821,7 +821,7 @@ function aplicarPosicionATodos() {
   actualizarMarcasPropias();
   actualizarMotivoPanel();
   renderizarCola();
-  aviso("La posición y el motivo del sello se aplicaron a todos los documentos.");
+  aviso("Posición y motivo aplicados a todos los documentos.");
 }
 
 // Posiciones propias por página para Python: { "índice": { x, y } }, índice desde 0.
