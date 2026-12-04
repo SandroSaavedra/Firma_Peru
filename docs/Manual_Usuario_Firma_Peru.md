@@ -5,9 +5,9 @@
 | Dato | Valor |
 | --- | --- |
 | Versión de la aplicación | 1.4.0 |
-| Edición del manual | 2.4 |
-| Fecha | 20 de noviembre de 2026 |
-| Actualiza | Edición 2.3 de este manual |
+| Edición del manual | 2.5 |
+| Fecha | 4 de diciembre de 2026 |
+| Actualiza | Edición 2.4 de este manual |
 
 ---
 
@@ -242,6 +242,7 @@ Sobre el PIN:
 
 - **El PIN nunca se guarda.** Solo está en memoria durante la firma y después se borra. No se escribe en el registro ni en la configuración.
 - **PIN incorrecto o bloqueado:** la firma se detiene de inmediato, sin reintentar, para no bloquear el DNIe.
+- **PIN rechazado a mitad de la firma:** a veces el DNIe rechaza el PIN después de haberlo aceptado en las páginas anteriores. En ese caso la aplicación reintenta esa página **una sola vez** y, si funciona, la firma continúa. Nunca reintenta con el PIN bloqueado ni dos veces seguidas sin una página firmada entre medio. Si el reintento también falla, la firma se detiene, el documento no se guarda y el mensaje indica en cuántas firmas el DNIe ya había aceptado el PIN. No repita la firma de inmediato: retire y vuelva a insertar el DNIe; si se repite, firme el expediente en partes.
 - **Tarjetas que exigen el PIN en cada página:** algunas tarjetas no aceptan el PIN que entrega la aplicación. Ocurre con algunos DNIe de versiones anteriores y con el DNIe 3.0 cuando falta el módulo de IDEMIA. En esos casos la aplicación avisa que el DNIe pide el PIN en cada página, y Windows muestra su propio cuadro **en cada página**: escriba el PIN y pulse **Aceptar** cada vez. **Si cancela uno de esos cuadros, o si se agota el tiempo, la firma de ese documento se cancela y no se guarda nada.** Por esto se recomienda firmar de un archivo a la vez (ver el [apartado 11](#11-segunda-firma-firma-del-segundo-profesional)).
 
 Sobre la cancelación:
@@ -296,7 +297,7 @@ Qué pasa si algo se interrumpe:
 
 - **Cancelar** detiene la firma antes de la siguiente página: el documento en curso no se guarda y los documentos que faltan no se procesan.
 - **Se cancela el cuadro del PIN o se agota el tiempo:** el lote se detiene. El documento en curso **no se guarda** y los que faltan quedan **Pendiente**.
-- **PIN incorrecto o bloqueado:** el lote se detiene de inmediato.
+- **PIN incorrecto o bloqueado:** el lote se detiene de inmediato. Si el DNIe rechaza el PIN después de haberlo aceptado, la página se reintenta una sola vez, como en el [apartado 8](#8-firmar-un-documento); si el reintento falla, el lote se detiene.
 - **Otro error:** ese documento queda con **Error** y se sigue con el siguiente.
 
 > **Atención:** el lote funciona bien cuando la tarjeta acepta el PIN de la aplicación (una sola vez). Si la tarjeta pide el PIN en cada página, el lote encadena cientos de cuadros de PIN de Windows. Esto pasa muchas veces en la segunda firma. En ese caso, firme de un archivo a la vez, como se explica en el apartado siguiente.
@@ -372,6 +373,7 @@ El archivo recibido no se modifica: la segunda firma siempre genera un archivo n
 | En la segunda firma, un lote de varios archivos deja páginas o documentos sin firmar | Vuelva a firmarlos **de un archivo a la vez**. Los documentos que quedaron como **Pendiente** no se guardaron firmados. |
 | Lote detenido con «Se canceló el ingreso del PIN» | Se canceló un cuadro de PIN o se agotó el tiempo (código `0x8010006E`). El documento en curso no se guardó. Fírmelo de nuevo por separado. |
 | La firma se detiene por PIN incorrecto o bloqueado | Verifique el PIN. Si el DNIe está bloqueado, acuda a RENIEC. La aplicación no reintenta para no bloquear la tarjeta. |
+| «El DNIe rechazó el PIN después de aceptarlo en N firmas» | El PIN era correcto, pero el DNIe lo rechazó a mitad del documento. Si el mensaje dice que el reintento también falló, no repita la firma de inmediato: retire y vuelva a insertar el DNIe. Si se repite, firme el expediente en partes y envíe el registro de diagnóstico a soporte. |
 | «Este PDF ya tiene firmas y más de 75 hojas…» | Pida al primer profesional el expediente dividido en partes. |
 | No aparece la ventana del PIN de Windows | Revise otras ventanas abiertas y la barra de tareas. |
 | El documento tarda en abrir | Espere a que termine la carga. Los PDF de cientos de páginas tardan más. |
