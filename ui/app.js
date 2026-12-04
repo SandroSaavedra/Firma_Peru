@@ -86,6 +86,8 @@ const el = {
   txtTipoAyuda: $("txt-tipo-ayuda"), campoLogo: $("campo-logo"),
   campoImagenVb: $("campo-imagen-vb"),
   selMotivo: $("sel-motivo"), txtLugar: $("txt-lugar"),
+  campoMotivoRango: $("campo-motivo-rango"), txtMotivoPaginas: $("txt-motivo-paginas"), btnMotivoRango: $("btn-motivo-rango"),
+  txtMotivoRangoMensaje: $("txt-motivo-rango-mensaje"),
   chkGuardarComo: $("chk-guardar-como"), txtDestino: $("txt-destino"),
   btnFirmar: $("btn-firmar"), btnAbrirRegistro: $("btn-abrir-registro"),
   dialogoFondo: $("dialogo"), dialogo: document.querySelector(".dialogo"), dialogoTitulo: $("dialogo-titulo"),
@@ -672,6 +674,7 @@ async function cargarDocumento(info) {
   estado.total = doc.numPages;
   estado.pagina = 1;
   estado.miniaturas.clear();
+  mostrarMensajeRango(""); // el mensaje de «Aplicar motivo» era del documento anterior
   aplicarAjustesDelDocumento();
 
   el.app.dataset.estado = "documento";
@@ -1336,6 +1339,32 @@ function actualizarMotivoPanel() {
       : delDocumento
         ? `Motivo de este documento (página ${estado.pagina})`
         : `Motivo de todos los documentos (página ${estado.pagina})`;
+  actualizarRangoMotivo();
+}
+
+// La fila «Páginas» / «Aplicar motivo» se ve cuando el «Motivo» del panel
+// cambia páginas (documento abierto y «cada_pagina») y no se usa al firmar.
+function actualizarRangoMotivo() {
+  const porPagina = Boolean(estado.info && estado.actualId) && opcionPaginas() === MODO_PAGINAS;
+  el.campoMotivoRango.hidden = !porPagina;
+  const bloqueado = estado.firmando || !porPagina;
+  el.txtMotivoPaginas.disabled = bloqueado;
+  el.btnMotivoRango.disabled = bloqueado;
+}
+
+// Da `motivo` a las páginas `indices` (desde 0) del ajuste `a`, como al elegirlo
+// a mano en cada una: si es el motivo del documento, la página deja el propio.
+// Devuelve si quedó como propio y cuántas páginas del documento tienen motivo propio.
+function fijarMotivoDePaginas(a, indices, motivo) {
+  const propio = motivo !== motivoGuardadoDelDocumento(a);
+  if (!a.motivosPaginas) a.motivosPaginas = {};
+  for (const indice of indices) {
+    if (propio) a.motivosPaginas[indice] = motivo;
+    else delete a.motivosPaginas[indice];
+  }
+  const total = Object.keys(a.motivosPaginas).length;
+  if (!total) delete a.motivosPaginas;
+  return { propio, total };
 }
 
 // El firmante cambia el «Motivo» del panel. Con un documento abierto y
@@ -1352,14 +1381,8 @@ function cambiarMotivoDelPanel() {
       `Motivo común cambiado${quitados ? ` (${plural(quitados, "motivo propio quedó igual y se quitó", "motivos propios quedaron iguales y se quitaron")})` : ""}.`,
     );
   } else {
-    const indice = estado.pagina - 1;
     const antes = tieneMotivoPropio(a);
-    const propio = motivo !== motivoGuardadoDelDocumento(a);
-    if (!a.motivosPaginas) a.motivosPaginas = {};
-    if (propio) a.motivosPaginas[indice] = motivo;
-    else delete a.motivosPaginas[indice];
-    const total = Object.keys(a.motivosPaginas).length;
-    if (!total) delete a.motivosPaginas;
+    const { propio, total } = fijarMotivoDePaginas(a, [estado.pagina - 1], motivo);
     registrar(
       "info",
       `Motivo de la página ${estado.pagina}: ${propio ? "propio" : "el del documento"} (${plural(total, "página", "páginas")} con motivo propio en este documento).`,
@@ -1371,6 +1394,56 @@ function cambiarMotivoDelPanel() {
   }
   actualizarMotivoPanel();
   actualizarVistaPrevia();
+}
+
+// Páginas de `texto` («3-7, 10»: números y rangos desde 1, separados por comas)
+// en un documento de `total` páginas. Devuelve { indices } (desde 0, ordenados
+// y sin repetir) o { error } con el mensaje para el firmante.
+function paginasDeRango(texto, total) {
+  const EJEMPLO_RANGO = "Use números de página y rangos separados por comas, por ejemplo: 3-7, 10.";
+  const partes = String(texto || "").split(",").map((parte) => parte.trim());
+  if (partes.every((parte) => !parte)) return { error: `Escriba las páginas. ${EJEMPLO_RANGO}` };
+  const indices = new Set();
+  for (const parte of partes) {
+    if (!parte) return { error: `Hay una coma sin página. ${EJEMPLO_RANGO}` };
+    const m = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(parte);
+    if (!m) return { error: `«${parte}» no es una página ni un rango. ${EJEMPLO_RANGO}` };
+    const desde = Number(m[1]);
+    const hasta = m[2] === undefined ? desde : Number(m[2]);
+    if (desde > hasta) return { error: `El rango ${parte} está invertido: escríbalo de menor a mayor (${hasta}-${desde}).` };
+    if (desde < 1 || hasta > total) return { error: `«${parte}» está fuera del documento: las páginas van de 1 a ${total}.` };
+    for (let n = desde; n <= hasta; n++) indices.add(n - 1);
+  }
+  return { indices: [...indices].sort((x, y) => x - y) };
+}
+
+function mostrarMensajeRango(texto, error = false) {
+  el.txtMotivoRangoMensaje.textContent = texto;
+  el.txtMotivoRangoMensaje.hidden = !texto;
+  el.txtMotivoRangoMensaje.classList.toggle("error", error);
+}
+
+// «Aplicar motivo»: el motivo elegido en el panel pasa a las páginas escritas
+// en «Páginas» del documento a la vista, igual que si se eligiera a mano en
+// cada una. La posición del sello no cambia. Un texto inválido no cambia nada.
+function aplicarMotivoARango() {
+  if (estado.firmando || !estado.info || !estado.actualId || opcionPaginas() !== MODO_PAGINAS) return;
+  const rango = paginasDeRango(el.txtMotivoPaginas.value, estado.total);
+  if (rango.error) {
+    mostrarMensajeRango(rango.error, true);
+    return;
+  }
+  const a = ajusteEditable();
+  const antes = tieneMotivoPropio(a);
+  const { total } = fijarMotivoDePaginas(a, rango.indices, el.selMotivo.value);
+  const paginas = plural(rango.indices.length, "página", "páginas");
+  registrar("info", `Motivo aplicado a ${paginas} (${plural(total, "página", "páginas")} con motivo propio en este documento).`);
+  limpiarAjuste();
+  actualizarMarcasPropias();
+  if (antes !== tieneMotivoPropio(ajusteActual())) renderizarCola(); // marca «motivo propio» en la lista
+  actualizarMotivoPanel();
+  actualizarVistaPrevia();
+  mostrarMensajeRango(`Motivo aplicado a ${paginas}.`);
 }
 
 // Quita, en todos los documentos, los motivos propios que ya no lo son: el del
@@ -1687,6 +1760,7 @@ function actualizarBotonFirmar() {
   const sinDocumento = estado.firmando || !estado.info || !estado.actualId;
   el.btnPosicionPaginas.disabled = sinDocumento;
   el.btnPosicionTodos.disabled = sinDocumento;
+  actualizarRangoMotivo();
   actualizarDestino();
 }
 
@@ -2508,6 +2582,15 @@ function iniciar() {
     });
   }
   el.selMotivo.addEventListener("change", cambiarMotivoDelPanel);
+  el.btnMotivoRango.addEventListener("click", aplicarMotivoARango);
+  // Enter en «Páginas» equivale a «Aplicar motivo»; al escribir se borra el mensaje anterior.
+  el.txtMotivoPaginas.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      aplicarMotivoARango();
+    }
+  });
+  el.txtMotivoPaginas.addEventListener("input", () => mostrarMensajeRango(""));
   el.txtLugar.addEventListener("input", () => guardarPreferencia("lugar", el.txtLugar.value));
   for (const [clave, c] of Object.entries(SELECTORES)) {
     if (!c.fija) $(`btn-${c.prefijo}`).addEventListener("click", () => elegirImagen(clave));

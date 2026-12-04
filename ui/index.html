@@ -211,6 +211,14 @@
           <label class="etiqueta" for="sel-motivo">Motivo</label>
           <select id="sel-motivo"></select>
           <p class="ayuda">Aparece en el sello y queda registrado en la firma. Con un documento abierto, cambiarlo afecta solo a la página a la vista; «Aplicar a todas las páginas» lo extiende a todo el documento.</p>
+          <div class="motivo-rango" id="campo-motivo-rango" hidden>
+            <label class="etiqueta" for="txt-motivo-paginas">Páginas</label>
+            <div class="motivo-rango-fila">
+              <input id="txt-motivo-paginas" type="text" autocomplete="off" placeholder="Ej.: 3-7, 10" maxlength="200" aria-describedby="txt-motivo-rango-mensaje">
+              <button class="btn btn-secundario btn-chico" id="btn-motivo-rango" type="button" title="Aplica el motivo elegido a las páginas escritas de este documento">Aplicar motivo</button>
+            </div>
+            <p class="ayuda motivo-rango-mensaje" id="txt-motivo-rango-mensaje" aria-live="polite" hidden></p>
+          </div>
         </div>
 
         <div class="campo">

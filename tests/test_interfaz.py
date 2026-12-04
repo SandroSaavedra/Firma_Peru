@@ -357,9 +357,11 @@ _FUNCIONES_MOTIVO = (
     "limpiarAjuste", "motivoComun", "motivoGuardadoDelDocumento", "motivoDelDocumento", "motivoDePagina",
     "actualizarMotivoPanel", "cambiarMotivoDelPanel", "depurarMotivos", "aplicarATodasLasPaginas",
     "aplicarPosicionATodos", "posicionesPaginasParaPython", "motivosPaginasParaPython", "ajustesParaPython",
+    "fijarMotivoDePaginas", "actualizarRangoMotivo", "paginasDeRango", "mostrarMensajeRango", "aplicarMotivoARango",
 )
 
-_ESCENARIO_MOTIVO = r"""
+# Dobles comunes a los escenarios del motivo: DOM, dibujo y registro.
+_DOBLES_MOTIVO = r"""
 const MODO_PAGINAS = "cada_pagina";
 const AUTOR = "Soy el autor del documento";
 const CONFORMIDAD = "En señal de conformidad";
@@ -372,12 +374,17 @@ const cajaVisible = () => ({ x: 0.5, y: 0.1 });
 let modo = MODO_PAGINAS;
 const opcionPaginas = () => modo;
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+const clasesMensaje = {};
 const el = {
   selMotivo: { value: AUTOR, title: "", classList: { toggle: noop } },
   miniaturas: { querySelector: () => null },
+  campoMotivoRango: { hidden: true },
+  txtMotivoPaginas: { value: "", disabled: false },
+  btnMotivoRango: { disabled: false },
+  txtMotivoRangoMensaje: { textContent: "", hidden: true, classList: { toggle: (c, v) => { clasesMensaje[c] = v; } } },
 };
 const estado = {
-  ajustes: {}, actualId: null, pagina: 1, tipo: "firma", firmando: false, info: null, caja: { x: 0, y: 0 },
+  ajustes: {}, actualId: null, pagina: 1, total: 5, tipo: "firma", firmando: false, info: null, caja: { x: 0, y: 0 },
   motivo: null, motivos: { firma: [AUTOR, CONFORMIDAD], visto_bueno: ["Doy V° B°"] },
   cola: [{ id: "a", paginas: 5 }, { id: "b", paginas: 3 }],
 };
@@ -386,6 +393,9 @@ const elegir = (motivo) => { el.selMotivo.value = motivo; cambiarMotivoDelPanel(
 const ir = (n) => { estado.pagina = n; actualizarMotivoPanel(); return el.selMotivo.value; };
 const uno = () => ({ motivo: motivoDelDocumento(ajusteActual()), motivos_paginas: motivosPaginasParaPython(ajusteActual(), motivoDelDocumento(ajusteActual())) });
 __FUNCIONES__
+"""
+
+_ESCENARIO_MOTIVO = _DOBLES_MOTIVO + r"""
 const r = {};
 // Sin documento abierto: el panel es el motivo común.
 elegir(CONFORMIDAD);
@@ -450,17 +460,20 @@ console.log(JSON.stringify(r));
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not on PATH")
-def test_el_motivo_del_panel_funciona_como_la_posicion_del_sello():
+def _correr_escenario_motivo(escenario: str) -> dict:
     js = _js()
     funciones = "\n".join(_fuente_funcion(js, nombre) for nombre in _FUNCIONES_MOTIVO)
-    script = _ESCENARIO_MOTIVO.replace("__FUNCIONES__", funciones)
     salida = subprocess.run(
         [shutil.which("node"), "--input-type=module", "-"],
-        input=script, capture_output=True, text=True, encoding="utf-8", check=False,
+        input=escenario.replace("__FUNCIONES__", funciones), capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert salida.returncode == 0, salida.stderr
-    r = json.loads(salida.stdout)
+    return json.loads(salida.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not on PATH")
+def test_el_motivo_del_panel_funciona_como_la_posicion_del_sello():
+    r = _correr_escenario_motivo(_ESCENARIO_MOTIVO)
     autor, conformidad = "Soy el autor del documento", "En señal de conformidad"
     caja = {"x": 0.5, "y": 0.1}
     # Sin documento abierto, el panel cambia el motivo común.
@@ -497,6 +510,146 @@ def test_el_motivo_del_panel_funciona_como_la_posicion_del_sello():
     # El registro dice páginas y cuántas, nunca el motivo.
     assert any("página 3" in m for m in r["registros"])
     assert not any("conformidad" in m or "autor" in m for m in r["registros"])
+
+
+# «Aplicar motivo» a un rango de páginas: el motivo del panel pasa a las páginas
+# escritas en «Páginas», como si se eligiera a mano en cada una.
+
+
+def test_el_rango_de_paginas_del_motivo_esta_en_el_panel_y_conectado():
+    html, js = _html(), _js()
+    campo = re.search(r'<div class="motivo-rango" id="campo-motivo-rango" hidden>(.*?)</p>\s*</div>', html, re.S)
+    assert campo, "falta la fila «Páginas» / «Aplicar motivo» bajo el «Motivo» del panel"
+    fila = campo.group(1)
+    assert re.search(r'<label[^>]*for="txt-motivo-paginas"[^>]*>Páginas</label>', fila)
+    assert re.search(r'<input id="txt-motivo-paginas" type="text"[^>]*placeholder="Ej\.: 3-7, 10"', fila)
+    assert re.search(r'<button[^>]*id="btn-motivo-rango"[^>]*>Aplicar motivo</button>', fila)
+    assert 'id="txt-motivo-rango-mensaje"' in fila and 'aria-live="polite"' in fila
+    # Va justo después del «Motivo» del panel, antes de «Lugar».
+    assert html.index('id="sel-motivo"') < html.index('id="campo-motivo-rango"') < html.index('id="txt-lugar"')
+    assert re.search(r'el\.btnMotivoRango\.addEventListener\(\s*"click",\s*aplicarMotivoARango\)', js)
+    enter = re.search(r'el\.txtMotivoPaginas\.addEventListener\(\s*"keydown",(.*?)\}\);', js, re.S)
+    assert enter and 'e.key === "Enter"' in enter.group(1) and "aplicarMotivoARango()" in enter.group(1)
+    # Visible y activo como el «Motivo»: se actualiza con el panel y al firmar.
+    assert "actualizarRangoMotivo()" in _funcion(js, "function actualizarMotivoPanel()")
+    assert "actualizarRangoMotivo()" in _funcion(js, "function actualizarBotonFirmar()")
+
+
+_ESCENARIO_RANGO = _DOBLES_MOTIVO + r"""
+const REVISADO = "He revisado el documento";
+estado.motivos.firma.push(REVISADO);
+estado.cola = [{ id: "a", paginas: 30 }, { id: "b", paginas: 3 }];
+const r = {};
+const aplicar = (texto) => {
+  el.txtMotivoPaginas.value = texto;
+  aplicarMotivoARango();
+  return { mensaje: el.txtMotivoRangoMensaje.textContent, visible: !el.txtMotivoRangoMensaje.hidden, error: Boolean(clasesMensaje.error) };
+};
+// Lectura del rango.
+r.rangos = {
+  espacios: paginasDeRango(" 3 - 5 ,1, 4,3", 10),
+  uno: paginasDeRango("7", 7),
+  invertido: paginasDeRango("5-3", 30),
+  cero: paginasDeRango("0", 30),
+  fuera: paginasDeRango("31", 30),
+  texto: paginasDeRango("abc", 30),
+  vacio: paginasDeRango("  ", 30),
+  comaDeMas: paginasDeRango("3,,5", 30),
+  incompleto: paginasDeRango("3-", 30),
+};
+// Sin documento abierto la fila no se ve y no hace nada.
+actualizarMotivoPanel();
+r.ocultaSinDocumento = el.campoMotivoRango.hidden;
+el.txtMotivoPaginas.value = "1-2"; aplicarMotivoARango();
+r.ajustesSinDocumento = copia(estado.ajustes);
+// Documento «a» de 30 páginas en «cada_pagina»: se ve y está activa.
+estado.actualId = "a"; estado.info = {}; estado.total = 30;
+ir(3); elegir(REVISADO);   // página 3: propia, fuera del rango
+ir(15); elegir(REVISADO);  // página 15: propia, dentro del rango
+r.visibleConDocumento = !el.campoMotivoRango.hidden && !el.txtMotivoPaginas.disabled && !el.btnMotivoRango.disabled;
+// En la página 10 elige «conformidad» y la aplica a «10-20, 25».
+ir(10); elegir(CONFORMIDAD);
+registros.length = 0;
+r.aplicado = aplicar("10-20, 25");
+r.campoTrasAplicar = el.txtMotivoPaginas.value;
+r.trasRango = copia(estado.ajustes);
+r.paginas = Array.from({ length: 30 }, (_, i) => motivoDePagina(i + 1));
+r.unoTrasRango = copia(uno());
+r.loteTrasRango = copia(ajustesParaPython());
+r.registrosRango = registros.slice();
+// Entradas inválidas: mensaje y nada cambia.
+r.invalidos = {};
+for (const texto of ["5-3", "0", "31", "abc", ""]) {
+  const antes = JSON.stringify(estado.ajustes);
+  r.invalidos[texto] = { ...aplicar(texto), sinCambios: JSON.stringify(estado.ajustes) === antes };
+}
+// El motivo del documento quita el propio de esas páginas (como a mano).
+ir(1);
+r.aplicadoDocumento = aplicar("10-12, 15");
+r.trasMotivoDocumento = copia(estado.ajustes.a.motivosPaginas);
+// Todo vuelve al motivo del documento: el ajuste vacío sobra.
+ir(1);
+aplicar("1-30");
+r.trasTodoDocumento = copia(estado.ajustes);
+// Mientras se firma, desactivada y sin efecto.
+estado.firmando = true;
+actualizarRangoMotivo();
+r.desactivadaFirmando = el.txtMotivoPaginas.disabled && el.btnMotivoRango.disabled;
+el.selMotivo.value = CONFORMIDAD; el.txtMotivoPaginas.value = "1"; aplicarMotivoARango();
+r.ajustesFirmando = copia(estado.ajustes);
+estado.firmando = false;
+// Sin «cada_pagina» la fila no se ve y no hace nada.
+modo = "todas";
+actualizarMotivoPanel();
+r.ocultaSinModo = el.campoMotivoRango.hidden;
+el.selMotivo.value = CONFORMIDAD; el.txtMotivoPaginas.value = "1"; aplicarMotivoARango();
+r.ajustesSinModo = copia(estado.ajustes);
+r.registros = registros;
+console.log(JSON.stringify(r));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not on PATH")
+def test_aplicar_motivo_a_un_rango_de_paginas():
+    r = _correr_escenario_motivo(_ESCENARIO_RANGO)
+    autor, conformidad, revisado = "Soy el autor del documento", "En señal de conformidad", "He revisado el documento"
+    # Lectura: números y rangos desde 1, con espacios; índices desde 0, ordenados y sin repetir.
+    assert r["rangos"]["espacios"] == {"indices": [0, 2, 3, 4]}
+    assert r["rangos"]["uno"] == {"indices": [6]}
+    for clave in ("invertido", "cero", "fuera", "texto", "vacio", "comaDeMas", "incompleto"):
+        assert set(r["rangos"][clave]) == {"error"} and r["rangos"][clave]["error"], clave
+    # Sin documento abierto no se ve ni cambia nada.
+    assert r["ocultaSinDocumento"] is True and r["ajustesSinDocumento"] == {}
+    assert r["visibleConDocumento"] is True
+    # «10-20, 25» con «conformidad»: exactamente las páginas 10..20 y 25; la 3 conserva la suya.
+    rango = {str(i): conformidad for i in [*range(9, 20), 24]}
+    assert r["trasRango"] == {"a": {"motivosPaginas": {"2": revisado, **rango}}}
+    esperadas = [autor] * 30
+    esperadas[2] = revisado
+    for i in [*range(9, 20), 24]:
+        esperadas[i] = conformidad
+    assert r["paginas"] == esperadas
+    # La firma lleva esas páginas (un documento y lote).
+    assert r["unoTrasRango"] == {"motivo": autor, "motivos_paginas": {"2": revisado, **rango}}
+    assert r["loteTrasRango"] == {"a": {"motivos_paginas": {"2": revisado, **rango}}}
+    assert r["aplicado"] == {"mensaje": "Motivo aplicado a 12 páginas.", "visible": True, "error": False}
+    assert r["campoTrasAplicar"] == "10-20, 25"
+    # El registro dice cuántas páginas, nunca el motivo.
+    assert any("12 páginas" in m for m in r["registrosRango"])
+    assert not any(m_ in m for m in r["registros"] for m_ in ("conformidad", "autor", "revisado"))
+    # Entradas inválidas: mensaje de error y ningún cambio.
+    for texto, res in r["invalidos"].items():
+        assert res["visible"] and res["error"] and res["mensaje"] and res["sinCambios"], texto
+    assert "30" in r["invalidos"]["31"]["mensaje"]
+    # Con el motivo del documento, esas páginas dejan el propio.
+    assert r["aplicadoDocumento"]["mensaje"] == "Motivo aplicado a 4 páginas."
+    assert r["trasMotivoDocumento"] == {
+        "2": revisado, **{str(i): conformidad for i in [12, 13, 15, 16, 17, 18, 19, 24]},
+    }
+    assert r["trasTodoDocumento"] == {}
+    # Mientras se firma: desactivada y sin efecto. Sin «cada_pagina»: oculta y sin efecto.
+    assert r["desactivadaFirmando"] is True and r["ajustesFirmando"] == {}
+    assert r["ocultaSinModo"] is True and r["ajustesSinModo"] == {}
 
 
 # --- arrastrar y soltar (se ejecuta en node con dobles) -------------------------

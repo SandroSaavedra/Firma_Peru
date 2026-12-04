@@ -393,6 +393,13 @@ kbd { font: 600 11px var(--fuente); background: var(--superficie); border: 1px s
 .panel textarea { resize: vertical; min-height: 72px; font-family: var(--fuente-mono); font-size: 12.5px; line-height: 1.4; }
 .panel input[type="text"]:focus, .panel select:focus, .panel textarea:focus { border-color: var(--acento); box-shadow: var(--foco); outline: none; }
 .panel input::placeholder { color: var(--texto-3); }
+.panel input[type="text"]:disabled { background: var(--superficie-2); color: var(--texto-3); cursor: not-allowed; }
+/* «Páginas» / «Aplicar motivo»: el motivo del panel a un rango de páginas. */
+.motivo-rango { margin-top: 12px; }
+.motivo-rango-fila { display: flex; gap: 8px; align-items: center; }
+.motivo-rango-fila input[type="text"] { flex: 1; min-width: 0; }
+.motivo-rango-fila .btn { flex: none; height: 36px; }
+.motivo-rango-mensaje.error { color: var(--peligro); }
 
 .segmentado { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; background: var(--superficie-3); border-radius: 9px; }
 .segmentado label { position: relative; }
