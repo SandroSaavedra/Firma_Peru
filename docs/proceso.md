@@ -59,10 +59,18 @@ Con el tipo **Visto bueno**, el sufijo es `_vb` en lugar de `_firmado`.
 
 Cada hoja tiene su propia firma, así que cada hoja puede llevar su propio motivo.
 
-1. Elija el motivo general y pulse **Aplicar a todas las páginas**.
-2. Elija el otro motivo, escriba las hojas en **Páginas** (por ejemplo, `5-10, 15`) y pulse **Aplicar motivo**.
+1. Elija el motivo general y pulse **Aplicar a todas las páginas** (en cada parte) o **Aplicar a todos los documentos** (en todas las partes a la vez).
+2. Elija el otro motivo, escriba las hojas **del expediente** en **Páginas** (por ejemplo, `300-310, 452`) y pulse **Aplicar motivo**.
+3. El motivo pasa a esas hojas en **todas las partes de la lista**, aunque esté viendo otra parte. Bajo el campo se indica qué hojas cubre la parte a la vista (por ejemplo, «Esta parte: hojas 226-300 del expediente»).
 
-> **Importante:** hoy **Páginas** usa la numeración de la **parte a la vista** (1 a 75), no la del expediente completo. La hoja 300 del expediente es la hoja 75 de la parte 4.
+| Escribe | Se aplica a |
+| --- | --- |
+| `300-310` | Hoja 75 de la parte 4 y hojas 1 a 10 de la parte 5 |
+| `1-5, 600` | Hojas 1 a 5 de la parte 1 y hoja 75 de la parte 8 |
+
+- Si alguna hoja pertenece a una parte que **no está en la lista**, o no existe en el expediente, aparece un aviso y **no se cambia nada**.
+- La aplicación reconoce las partes por su nombre (`…_parteNNdeMM…`). **No renombre las partes**: una parte renombrada se trata como un documento suelto y **Páginas** usa su propia numeración (1 a 75).
+- Un PDF que no es una parte usa su propia numeración, como siempre.
 
 ## 3. Comprobar las firmas
 

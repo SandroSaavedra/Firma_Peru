@@ -24,8 +24,8 @@ The first signer signs every page of a ~600-page expediente and the app splits i
 
 ## Tasks
 - [x] T1 `docs/proceso.md` (current behavior). Route: inline (passive documentation).
-- [ ] T2 Expediente numbering in "Páginas" + tests. Route: delegated writer (trigger: 2+ non-trivial files, preparation reading of the UI queue and range code).
-- [ ] T3 Update `docs/proceso.md`, manual and README for T2. Route: inline (passive documentation).
+- [x] T2 Expediente numbering in "Páginas" + tests. Route: delegated writer (trigger: 2+ non-trivial files, preparation reading of the UI queue and range code).
+- [x] T3 Update `docs/proceso.md`, manual and README for T2. Route: inline (passive documentation).
 
 ## Acceptance criteria
 - Queue with `exp_parte01de03_firmado.pdf` (75 p), `exp_parte02de03_firmado.pdf` (75 p), `exp_parte03de03_firmado.pdf` (30 p); viewing part 2, applying `70-80, 151` sets part 1 indices 69..74, part 2 indices 0..4, part 3 index 0.
@@ -43,5 +43,12 @@ The first signer signs every page of a ~600-page expediente and the app splits i
 - RDD: off (global).
 - Design decided by the parent: when the part in view belongs to an expediente, the range applies across all queued parts of that expediente (the user thinks in expediente pages, not in parts).
 
+- T1 commit `9093345` (structural readback; passive documentation).
+- T2 (delegated writer; the parent commits) commit `840a514`. Files: `ui/app.js` (+116/-8), `ui/index.html`, `tests/test_interfaz.py`; `ui/estilos.css` unchanged (existing `.ayuda`).
+  - Approach: `parteDeExpediente(nombre)` (regex `^(.+)_parte(\d{2,})de(\d{2,})(?:_firmado|_vb| \(\d+\))*\.pdf$`, i, 1<=n<=MM); `expedienteActual()` (part in view from `estado.info.nombre`, queued siblings with same raiz and MM, `desde`/`hasta`; a "part" larger than `paginas_por_parte` is a normal document); `hojasDelExpediente(texto, exp)` reuses `paginasDeRango` and validates everything before mutating; `aplicarMotivoAlExpediente(exp)` uses `fijarMotivoDePaginas` per part. Hint `#txt-motivo-rango-ayuda`, placeholder `Ej.: 300-310` for parts.
+  - Deviations accepted: ` (n)` allowed between suffixes; when part MM is not queued the bound is `MM*P`; duplicate part copies both receive the reason; messages say "página", hint says "hojas".
+  - RED (observed, 4 failed with `falta parteDeExpediente`); GREEN: writer 482 passed; parent spot check `.venv\Scripts\python.exe -m pytest -q --ignore=tests/test_sello_orientacion.py` → `482 passed in 47.22s`, `node --check ui/app.js` exit 0.
+- T3 (inline, passive documentation): `docs/proceso.md` range section rewritten for expediente numbering (examples checked: 300 → part 4 page 75; 600 → part 8 page 75), manual 6.1 sub-bullet, README step 2.
+
 ## Next step
-T1.
+User app check with real parts (load several parts, apply an expediente range, sign). Release / push are the user's decisions.

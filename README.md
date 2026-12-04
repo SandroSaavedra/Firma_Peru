@@ -46,7 +46,9 @@ python app.py
 1. Abra un PDF (botón **Agregar PDFs**, `Ctrl+O` o arrastrándolo a la ventana).
 2. Elija el **Tipo de firma** (**Firma** o **Visto bueno**) y, si quiere, elija otro motivo de la lista.
    Para dar ese motivo a varias páginas de una vez, escríbalas en **Páginas**
-   (por ejemplo `10-20, 25`) y pulse **Aplicar motivo**.
+   (por ejemplo `10-20, 25`) y pulse **Aplicar motivo**. Con las partes de un
+   expediente (`…_parteNNdeMM…`), las páginas son las del expediente completo y el
+   motivo se aplica en todas las partes de la lista (ver `docs/proceso.md`).
 3. Arrastre el sello a la posición deseada (o muévalo con las flechas). Su tamaño es fijo.
    Lo que mueva se aplica solo a la página a la vista (en las miniaturas, un punto
    junto al número marca las páginas con posición propia); **Aplicar a todas las

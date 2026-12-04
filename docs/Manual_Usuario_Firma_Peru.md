@@ -180,6 +180,7 @@ Comportamiento de la lista:
 
 - **Motivo:** elíjalo en la lista. Queda registrado en la firma digital. Con **Firma real en cada página**, cambiar el motivo afecta solo a la página a la vista.
   - **Motivo para varias páginas:** escriba las páginas en el campo **Páginas** (por ejemplo `10-20, 25`) y pulse **Aplicar motivo** (o `Enter`). El motivo elegido en la lista se aplica a todas esas páginas del documento a la vista; las demás conservan el suyo y la posición del sello no cambia. Si el texto no es válido o una página no existe, aparece un aviso y no se cambia nada.
+  - **Partes de un expediente** (`…_parteNNdeMM…`): **Páginas** usa las hojas del expediente completo (por ejemplo, `300-310`) y el motivo se aplica en todas las partes de la lista que las contienen. Bajo el campo se indica qué hojas cubre la parte a la vista. Si una hoja pertenece a una parte que no está en la lista, no se cambia nada. El proceso completo está en `docs/proceso.md`.
 - **Lugar** (opcional): queda registrado en la firma, pero no se muestra en el sello.
 - **Logo:** es fijo (el emblema institucional) y no se puede cambiar.
 - **Imagen de visto bueno:** solo existe para el tipo **Visto bueno**. Se elige con **Elegir imagen…** y se quita con **Quitar imagen**. El fondo blanco de la imagen se vuelve transparente.
