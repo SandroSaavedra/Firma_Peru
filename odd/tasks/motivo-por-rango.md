@@ -49,5 +49,8 @@ The second signer often needs one reason (for example "En señal de conformidad"
 - T1 commit `bd00a0d`.
 - T2 (inline, passive documentation; no runnable RED, structural readback): manual section 6.1 bullet for the per-page reason plus a sub-bullet for the range control; README usage step 2. Note: this also covers the per-page reason sentence in 6.1 that `motivo-por-pagina` T4 asked for; section 11 of that task is still open there.
 
+- Extra user requests on the same branch (2026-12-04): Ctrl + wheel zoom `8ef2278` (RED 2 failed → GREEN 480 passed); compact snackbar `58fd4e9` (visual, no runnable RED; UI tests 47 passed).
+- Release 1.3.0 requested by the user ("en el exe del github"): version bump `3916029`; Inno Setup 6 installed per user (winget); `build.ps1 -SinPruebas` after `pytest --ignore=tests/test_sello_orientacion.py` → 480 passed; installer `dist\installer\FirmaPeru-Setup-1.3.0.exe` (27.7 MB). Branch fast-forwarded into `main`, tag `v1.3.0`, GitHub release with the installer.
+
 ## Next step
-Manual app check by the user (open a multi-page PDF, apply a range, sign). Push / PR / merge into `main` are the user's decisions.
+Open follow-ups offered to the user: fixed help line under "Páginas"; picking a reason in the list should not change the page in view while "Páginas" has text; `numpy` missing in `.venv` breaks the full suite.
