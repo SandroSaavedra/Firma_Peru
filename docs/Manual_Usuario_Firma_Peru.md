@@ -178,7 +178,8 @@ Comportamiento de la lista:
 | **Firma** | 160 × 40 pt | Logo a la izquierda y datos a la derecha | «Soy el autor del documento» (predeterminado), «En señal de conformidad» |
 | **Visto bueno** | 140 × 110 pt | Imagen de visto bueno arriba y datos debajo | «Doy V° B°» |
 
-- **Motivo:** elíjalo en la lista. Queda registrado en la firma digital.
+- **Motivo:** elíjalo en la lista. Queda registrado en la firma digital. Con **Firma real en cada página**, cambiar el motivo afecta solo a la página a la vista.
+  - **Motivo para varias páginas:** escriba las páginas en el campo **Páginas** (por ejemplo `10-20, 25`) y pulse **Aplicar motivo** (o `Enter`). El motivo elegido en la lista se aplica a todas esas páginas del documento a la vista; las demás conservan el suyo y la posición del sello no cambia. Si el texto no es válido o una página no existe, aparece un aviso y no se cambia nada.
 - **Lugar** (opcional): queda registrado en la firma, pero no se muestra en el sello.
 - **Logo:** es fijo (el emblema institucional) y no se puede cambiar.
 - **Imagen de visto bueno:** solo existe para el tipo **Visto bueno**. Se elige con **Elegir imagen…** y se quita con **Quitar imagen**. El fondo blanco de la imagen se vuelve transparente.

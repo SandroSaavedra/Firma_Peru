@@ -21,7 +21,7 @@ The second signer often needs one reason (for example "En señal de conformidad"
 
 ## Tasks
 - [x] T1 UI range control (`ui/index.html`, `ui/app.js`, `ui/estilos.css`) + tests in `tests/test_interfaz.py`. Route: delegated writer (trigger: 2+ non-trivial files, preparation reading of the UI).
-- [ ] T2 User manual paragraph (`docs/Manual_Usuario_Firma_Peru.md`) and README line. Route: inline (passive documentation).
+- [x] T2 User manual paragraph (`docs/Manual_Usuario_Firma_Peru.md`) and README line. Route: inline (passive documentation).
 
 ## Acceptance criteria
 - With a 30-page document in `cada_pagina`, choosing "En señal de conformidad" and applying `10-20, 25` gives those 12 pages that reason; the others keep theirs; signing sends `motivos_paginas` with exactly those indices (9..19, 24).
@@ -46,5 +46,8 @@ The second signer often needs one reason (for example "En señal de conformidad"
   - Known environmental failure (pre-existing, not in this diff): `tests/test_sello_orientacion.py` imports `numpy`, which is not installed in `.venv`; the full `python -m pytest -q` stops at collection.
   - Running count: 279 authored lines.
 
+- T1 commit `bd00a0d`.
+- T2 (inline, passive documentation; no runnable RED, structural readback): manual section 6.1 bullet for the per-page reason plus a sub-bullet for the range control; README usage step 2. Note: this also covers the per-page reason sentence in 6.1 that `motivo-por-pagina` T4 asked for; section 11 of that task is still open there.
+
 ## Next step
-T2.
+Manual app check by the user (open a multi-page PDF, apply a range, sign). Push / PR / merge into `main` are the user's decisions.
