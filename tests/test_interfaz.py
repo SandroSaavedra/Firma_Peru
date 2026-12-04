@@ -358,6 +358,7 @@ _FUNCIONES_MOTIVO = (
     "actualizarMotivoPanel", "cambiarMotivoDelPanel", "depurarMotivos", "aplicarATodasLasPaginas",
     "aplicarPosicionATodos", "posicionesPaginasParaPython", "motivosPaginasParaPython", "ajustesParaPython",
     "fijarMotivoDePaginas", "actualizarRangoMotivo", "paginasDeRango", "mostrarMensajeRango", "aplicarMotivoARango",
+    "parteDeExpediente", "expedienteActual", "hojasDelExpediente", "aplicarMotivoAlExpediente",
 )
 
 # Dobles comunes a los escenarios del motivo: DOM, dibujo y registro.
@@ -379,9 +380,10 @@ const el = {
   selMotivo: { value: AUTOR, title: "", classList: { toggle: noop } },
   miniaturas: { querySelector: () => null },
   campoMotivoRango: { hidden: true },
-  txtMotivoPaginas: { value: "", disabled: false },
-  btnMotivoRango: { disabled: false },
+  txtMotivoPaginas: { value: "", disabled: false, placeholder: "" },
+  btnMotivoRango: { disabled: false, title: "" },
   txtMotivoRangoMensaje: { textContent: "", hidden: true, classList: { toggle: (c, v) => { clasesMensaje[c] = v; } } },
+  txtMotivoRangoAyuda: { textContent: "", hidden: true },
 };
 const estado = {
   ajustes: {}, actualId: null, pagina: 1, total: 5, tipo: "firma", firmando: false, info: null, caja: { x: 0, y: 0 },
@@ -650,6 +652,170 @@ def test_aplicar_motivo_a_un_rango_de_paginas():
     # Mientras se firma: desactivada y sin efecto. Sin «cada_pagina»: oculta y sin efecto.
     assert r["desactivadaFirmando"] is True and r["ajustesFirmando"] == {}
     assert r["ocultaSinModo"] is True and r["ajustesSinModo"] == {}
+
+
+# «Páginas» en las partes de un expediente dividido: se escriben las páginas del
+# expediente y el motivo pasa a cada parte de la cola que las contiene.
+
+
+def test_el_rango_de_un_expediente_tiene_su_ayuda_bajo_el_campo():
+    html = _html()
+    campo = re.search(r'<div class="motivo-rango" id="campo-motivo-rango" hidden>(.*?)</p>\s*</div>', html, re.S)
+    assert campo
+    fila = campo.group(1)
+    assert re.search(r'<p class="ayuda motivo-rango-ayuda" id="txt-motivo-rango-ayuda" hidden></p>', fila)
+    assert re.search(r'aria-describedby="txt-motivo-rango-ayuda txt-motivo-rango-mensaje"', fila)
+    assert re.search(r'txtMotivoRangoAyuda: \$\("txt-motivo-rango-ayuda"\)', _js())
+
+
+_ESCENARIO_EXPEDIENTE = _DOBLES_MOTIVO + r"""
+const REVISADO = "He revisado el documento";
+estado.motivos.firma.push(REVISADO);
+const PARTES = [
+  { id: "p1", nombre: "exp_parte01de03_firmado.pdf", paginas: 75 },
+  { id: "p2", nombre: "exp_parte02de03_firmado.pdf", paginas: 75 },
+  { id: "p3", nombre: "exp_parte03de03_firmado.pdf", paginas: 30 },
+];
+const AJENOS = [
+  { id: "otro", nombre: "otro_parte02de03_firmado.pdf", paginas: 75 },  // otra raíz
+  { id: "cuatro", nombre: "exp_parte02de04_firmado.pdf", paginas: 75 },  // otro total de partes
+  { id: "x", nombre: "informe.pdf", paginas: 10 },
+];
+estado.cola = [...PARTES, ...AJENOS];
+const r = {};
+const abrir = (id) => {
+  const item = estado.cola.find((i) => i.id === id);
+  estado.actualId = id; estado.info = { nombre: item.nombre, paginas_por_parte: 75 };
+  estado.total = item.paginas; estado.pagina = 1;
+  actualizarMotivoPanel();
+};
+const aplicar = (texto) => {
+  el.txtMotivoPaginas.value = texto;
+  aplicarMotivoARango();
+  return { mensaje: el.txtMotivoRangoMensaje.textContent, visible: !el.txtMotivoRangoMensaje.hidden, error: Boolean(clasesMensaje.error) };
+};
+const sinCambios = (texto) => {
+  const antes = JSON.stringify(estado.ajustes);
+  return { ...aplicar(texto), sinCambios: JSON.stringify(estado.ajustes) === antes };
+};
+// Nombres de las partes.
+r.nombres = Object.fromEntries([
+  "exp_parte04de09_firmado.pdf", "EXP_PARTE04DE09_FIRMADO_FIRMADO.pdf", "exp_parte04de09_firmado (2).pdf",
+  "exp_parte004de120_vb.pdf", "mi expediente_parte01de02.pdf", "exp_parte10de09_firmado.pdf",
+  "exp_parte00de09_firmado.pdf", "expediente.pdf", "exp_parte04de09_firmado.docx",
+].map((nombre) => [nombre, parteDeExpediente(nombre)]));
+// A la vista la parte 2: la ayuda dice qué hojas del expediente tiene.
+abrir("p2");
+r.ayudaParte = { texto: el.txtMotivoRangoAyuda.textContent, visible: !el.txtMotivoRangoAyuda.hidden };
+r.placeholderParte = el.txtMotivoPaginas.placeholder;
+// «conformidad» a «70-80, 151»: hojas de las partes 1, 2 y 3.
+el.selMotivo.value = CONFORMIDAD;
+registros.length = 0;
+r.aplicado = aplicar("70-80, 151");
+r.trasRango = copia(estado.ajustes);
+r.loteTrasRango = copia(ajustesParaPython());
+r.registrosRango = registros.slice();
+r.panelPagina1 = (() => { estado.pagina = 1; actualizarMotivoPanel(); return el.selMotivo.value; })();
+// Fuera del expediente o en una parte que no está en la lista: mensaje y nada cambia.
+el.selMotivo.value = REVISADO;
+r.fuera = sinCambios("181");
+r.cero = sinCambios("0");
+r.mezcla = sinCambios("1, 181");
+estado.cola = [PARTES[0], PARTES[1], ...AJENOS];  // sin la parte 3 (la última)
+r.faltaUltima = sinCambios("151");
+r.faltaUltimaMezcla = sinCambios("1-2, 160");
+r.masAllaSinUltima = sinCambios("300");
+estado.cola = [PARTES[1], PARTES[2], ...AJENOS];  // sin la parte 1
+r.faltaPrimera = sinCambios("74-76");
+estado.cola = [...PARTES, ...AJENOS];
+// El motivo de cada parte quita el propio (como a mano): la parte 1 queda sin ajuste.
+el.selMotivo.value = AUTOR;
+r.aplicadoDocumento = aplicar("70-76");
+r.trasMotivoDocumento = copia(estado.ajustes);
+// La parte 3 con motivo propio del documento: elegir ese motivo no crea entradas.
+estado.ajustes.p3 = { motivo: REVISADO };
+el.selMotivo.value = REVISADO;
+r.aplicadoConMotivoDeParte = aplicar("151-152, 77");
+r.trasMotivoDeParte = copia(estado.ajustes);
+// Un documento que no es parte: numeración propia y sin ayuda.
+abrir("x");
+r.ayudaNoParte = { texto: el.txtMotivoRangoAyuda.textContent, visible: !el.txtMotivoRangoAyuda.hidden };
+r.placeholderNoParte = el.txtMotivoPaginas.placeholder;
+el.selMotivo.value = CONFORMIDAD;
+r.aplicadoNoParte = aplicar("2");
+r.trasNoParte = copia(estado.ajustes.x);
+r.fueraNoParte = sinCambios("11");
+// Una «parte» con más páginas que las de una parte no es parte (archivo renombrado).
+estado.cola.push({ id: "grande", nombre: "exp_parte01de02_firmado.pdf", paginas: 120 });
+abrir("grande");
+r.ayudaGrande = !el.txtMotivoRangoAyuda.hidden;
+r.registros = registros;
+console.log(JSON.stringify(r));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not on PATH")
+def test_aplicar_motivo_a_paginas_del_expediente_en_sus_partes():
+    r = _correr_escenario_motivo(_ESCENARIO_EXPEDIENTE)
+    autor, conformidad, revisado = "Soy el autor del documento", "En señal de conformidad", "He revisado el documento"
+    # Nombres: «<raíz>_parteNNdeMM» con sufijos de firma y quizá « (n)».
+    assert r["nombres"] == {
+        "exp_parte04de09_firmado.pdf": {"raiz": "exp", "numero": 4, "total": 9},
+        "EXP_PARTE04DE09_FIRMADO_FIRMADO.pdf": {"raiz": "EXP", "numero": 4, "total": 9},
+        "exp_parte04de09_firmado (2).pdf": {"raiz": "exp", "numero": 4, "total": 9},
+        "exp_parte004de120_vb.pdf": {"raiz": "exp", "numero": 4, "total": 120},
+        "mi expediente_parte01de02.pdf": {"raiz": "mi expediente", "numero": 1, "total": 2},
+        "exp_parte10de09_firmado.pdf": None,
+        "exp_parte00de09_firmado.pdf": None,
+        "expediente.pdf": None,
+        "exp_parte04de09_firmado.docx": None,
+    }
+    # La parte 2 cubre las hojas 76-150 del expediente.
+    assert r["ayudaParte"] == {"texto": "Esta parte: hojas 76-150 del expediente.", "visible": True}
+    assert r["placeholderParte"] == "Ej.: 300-310"
+    # «70-80, 151»: parte 1 índices 69..74, parte 2 índices 0..4, parte 3 índice 0; nadie más.
+    parte1 = {str(i): conformidad for i in range(69, 75)}
+    parte2 = {str(i): conformidad for i in range(0, 5)}
+    assert r["trasRango"] == {
+        "p1": {"motivosPaginas": parte1}, "p2": {"motivosPaginas": parte2}, "p3": {"motivosPaginas": {"0": conformidad}},
+    }
+    # La firma por lotes lleva esas páginas en cada parte.
+    assert r["loteTrasRango"] == {
+        "p1": {"motivos_paginas": parte1}, "p2": {"motivos_paginas": parte2}, "p3": {"motivos_paginas": {"0": conformidad}},
+    }
+    assert r["aplicado"] == {"mensaje": "Motivo aplicado a 12 páginas en 3 partes.", "visible": True, "error": False}
+    assert r["panelPagina1"] == conformidad
+    # El registro dice cuántas, nunca el motivo ni el nombre.
+    assert any("12 páginas" in m and "3 partes" in m for m in r["registrosRango"])
+    assert not any(t in m for m in r["registros"] for t in ("conformidad", "autor", "revisado", "exp_", ".pdf"))
+    # Fuera del expediente (180 páginas) o en una parte que no está en la lista: mensaje y nada cambia.
+    for clave in ("fuera", "cero", "mezcla", "faltaUltima", "faltaUltimaMezcla", "masAllaSinUltima", "faltaPrimera"):
+        res = r[clave]
+        assert res["visible"] and res["error"] and res["mensaje"] and res["sinCambios"], clave
+    assert "180" in r["fuera"]["mensaje"] and "expediente" in r["fuera"]["mensaje"]
+    assert "181" in r["mezcla"]["mensaje"]
+    for clave in ("faltaUltima", "faltaUltimaMezcla"):
+        assert "parte 3" in r[clave]["mensaje"] and "no está en la lista" in r[clave]["mensaje"], clave
+    assert "parte 1" in r["faltaPrimera"]["mensaje"] and "no está en la lista" in r["faltaPrimera"]["mensaje"]
+    assert "expediente" in r["masAllaSinUltima"]["mensaje"]
+    # El motivo de cada parte quita el propio de esas hojas; la parte 1 queda sin ajuste.
+    assert r["aplicadoDocumento"]["mensaje"] == "Motivo aplicado a 7 páginas en 2 partes."
+    assert r["trasMotivoDocumento"] == {
+        "p2": {"motivosPaginas": {str(i): conformidad for i in range(1, 5)}}, "p3": {"motivosPaginas": {"0": conformidad}},
+    }
+    # La parte 3 tiene «revisado» como motivo propio: sus hojas lo toman sin entrada propia.
+    assert r["aplicadoConMotivoDeParte"]["mensaje"] == "Motivo aplicado a 3 páginas en 2 partes."
+    assert r["trasMotivoDeParte"] == {
+        "p2": {"motivosPaginas": {"1": revisado, **{str(i): conformidad for i in range(2, 5)}}},
+        "p3": {"motivo": revisado},
+    }
+    # Un documento que no es parte conserva la numeración propia y no muestra la ayuda.
+    assert r["ayudaNoParte"] == {"texto": "", "visible": False}
+    assert r["placeholderNoParte"] == "Ej.: 3-7, 10"
+    assert r["aplicadoNoParte"]["mensaje"] == "Motivo aplicado a 1 página."
+    assert r["trasNoParte"] == {"motivosPaginas": {"1": conformidad}}
+    assert r["fueraNoParte"]["sinCambios"] and "10" in r["fueraNoParte"]["mensaje"]
+    assert r["ayudaGrande"] is False
 
 
 # --- arrastrar y soltar (se ejecuta en node con dobles) -------------------------

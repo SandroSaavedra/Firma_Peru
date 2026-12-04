@@ -87,7 +87,7 @@ const el = {
   campoImagenVb: $("campo-imagen-vb"),
   selMotivo: $("sel-motivo"), txtLugar: $("txt-lugar"),
   campoMotivoRango: $("campo-motivo-rango"), txtMotivoPaginas: $("txt-motivo-paginas"), btnMotivoRango: $("btn-motivo-rango"),
-  txtMotivoRangoMensaje: $("txt-motivo-rango-mensaje"),
+  txtMotivoRangoMensaje: $("txt-motivo-rango-mensaje"), txtMotivoRangoAyuda: $("txt-motivo-rango-ayuda"),
   chkGuardarComo: $("chk-guardar-como"), txtDestino: $("txt-destino"),
   btnFirmar: $("btn-firmar"), btnAbrirRegistro: $("btn-abrir-registro"),
   dialogoFondo: $("dialogo"), dialogo: document.querySelector(".dialogo"), dialogoTitulo: $("dialogo-titulo"),
@@ -1370,6 +1370,105 @@ function actualizarRangoMotivo() {
   const bloqueado = estado.firmando || !porPagina;
   el.txtMotivoPaginas.disabled = bloqueado;
   el.btnMotivoRango.disabled = bloqueado;
+  // En una parte de un expediente, «Páginas» lleva la numeración del expediente.
+  const exp = porPagina ? expedienteActual() : null;
+  el.txtMotivoRangoAyuda.textContent = exp ? `Esta parte: hojas ${exp.desde}-${exp.hasta} del expediente.` : "";
+  el.txtMotivoRangoAyuda.hidden = !exp;
+  el.txtMotivoPaginas.placeholder = exp ? "Ej.: 300-310" : "Ej.: 3-7, 10";
+  el.btnMotivoRango.title = exp
+    ? "Aplica el motivo elegido a las páginas escritas del expediente, en cada parte de la lista que las contiene"
+    : "Aplica el motivo elegido a las páginas escritas de este documento";
+}
+
+// Parte de un expediente que la aplicación dividió, según el nombre del archivo:
+// «<raíz>_parteNNdeMM» con los sufijos de cada firma («_firmado», «_vb»), quizá
+// « (2)», y «.pdf». Devuelve { raiz, numero, total } o null si no es una parte.
+function parteDeExpediente(nombre) {
+  const m = /^(.+)_parte(\d{2,})de(\d{2,})(?:_firmado|_vb| \(\d+\))*\.pdf$/i.exec(String(nombre || ""));
+  if (!m) return null;
+  const numero = Number(m[2]);
+  const total = Number(m[3]);
+  if (numero < 1 || numero > total) return null;
+  return { raiz: m[1], numero, total };
+}
+
+// El expediente del documento a la vista, si este es una de sus partes:
+// { total (de partes), porParte, partes (las de la cola: id, numero, paginas),
+// desde y hasta (hojas del expediente de la parte a la vista) }, o null.
+// Una «parte» con más páginas que una parte no lo es (archivo renombrado).
+function expedienteActual() {
+  const porParte = estado.info && estado.info.paginas_por_parte;
+  const parte = porParte && estado.actualId ? parteDeExpediente(estado.info.nombre) : null;
+  if (!parte || estado.total > porParte) return null;
+  const raiz = parte.raiz.toLowerCase();
+  const partes = [];
+  for (const item of estado.cola) {
+    const p = item.id === estado.actualId ? parte : parteDeExpediente(item.nombre);
+    const paginas = item.id === estado.actualId ? estado.total : item.paginas || 0;
+    if (p && p.total === parte.total && p.raiz.toLowerCase() === raiz && paginas <= porParte) {
+      partes.push({ id: item.id, numero: p.numero, paginas });
+    }
+  }
+  if (!partes.some((p) => p.id === estado.actualId)) partes.push({ id: estado.actualId, numero: parte.numero, paginas: estado.total });
+  const desde = (parte.numero - 1) * porParte + 1;
+  return { total: parte.total, porParte, partes, desde, hasta: desde + estado.total - 1 };
+}
+
+// Hojas `texto` del expediente `exp` repartidas en sus partes de la cola:
+// { partes: [{ id, numero, indices }], paginas } o { error } si alguna está
+// fuera del expediente o en una parte que no está en la lista.
+function hojasDelExpediente(texto, exp) {
+  // Sin la última parte en la lista no se sabe cuántas páginas tiene el expediente.
+  const ultima = exp.partes.find((p) => p.numero === exp.total);
+  const paginas = (exp.total - 1) * exp.porParte + (ultima ? ultima.paginas : exp.porParte);
+  const fueraDe = ultima
+    ? `del expediente: las páginas van de 1 a ${paginas}`
+    : `del expediente: tiene ${exp.total} partes de hasta ${exp.porParte} páginas`;
+  const rango = paginasDeRango(texto, paginas, fueraDe);
+  if (rango.error) return rango;
+  const porId = new Map();
+  for (const indice of rango.indices) {
+    const numero = Math.floor(indice / exp.porParte) + 1;
+    const local = indice % exp.porParte;
+    const partes = exp.partes.filter((p) => p.numero === numero);
+    if (!partes.length) {
+      return { error: `La página ${indice + 1} está en la parte ${numero} de ${exp.total}, que no está en la lista. Agregue esa parte o quite esa página del rango.` };
+    }
+    for (const p of partes) {
+      if (local >= p.paginas) return { error: `La página ${indice + 1} no está en la parte ${numero}: esa parte tiene ${p.paginas} páginas.` };
+      if (!porId.has(p.id)) porId.set(p.id, { id: p.id, numero, indices: [] });
+      porId.get(p.id).indices.push(local);
+    }
+  }
+  return { partes: [...porId.values()], paginas: rango.indices.length };
+}
+
+// «Aplicar motivo» en una parte: las páginas escritas son del expediente y el
+// motivo pasa a cada parte de la cola que las contiene, como si se eligiera a
+// mano en cada página de esa parte. Si alguna página no se puede, nada cambia.
+function aplicarMotivoAlExpediente(exp) {
+  const hojas = hojasDelExpediente(el.txtMotivoPaginas.value, exp);
+  if (hojas.error) {
+    mostrarMensajeRango(hojas.error, true);
+    return;
+  }
+  const motivo = el.selMotivo.value;
+  let cambiaLista = false;
+  for (const { id, indices } of hojas.partes) {
+    const a = estado.ajustes[id] || (estado.ajustes[id] = {});
+    const antes = tieneMotivoPropio(a);
+    fijarMotivoDePaginas(a, indices, motivo);
+    if (ajusteVacio(a)) delete estado.ajustes[id];
+    if (antes !== tieneMotivoPropio(estado.ajustes[id])) cambiaLista = true;
+  }
+  const paginas = plural(hojas.paginas, "página", "páginas");
+  const partes = plural(new Set(hojas.partes.map((p) => p.numero)).size, "parte", "partes");
+  registrar("info", `Motivo aplicado a ${paginas} del expediente en ${partes}.`);
+  actualizarMarcasPropias();
+  if (cambiaLista) renderizarCola(); // marca «motivo propio» en la lista
+  actualizarMotivoPanel();
+  actualizarVistaPrevia();
+  mostrarMensajeRango(`Motivo aplicado a ${paginas} en ${partes}.`);
 }
 
 // Da `motivo` a las páginas `indices` (desde 0) del ajuste `a`, como al elegirlo
@@ -1418,8 +1517,9 @@ function cambiarMotivoDelPanel() {
 
 // Páginas de `texto` («3-7, 10»: números y rangos desde 1, separados por comas)
 // en un documento de `total` páginas. Devuelve { indices } (desde 0, ordenados
-// y sin repetir) o { error } con el mensaje para el firmante.
-function paginasDeRango(texto, total) {
+// y sin repetir) o { error } con el mensaje para el firmante; `fueraDe` completa
+// el mensaje de una página fuera de rango.
+function paginasDeRango(texto, total, fueraDe = `del documento: las páginas van de 1 a ${total}`) {
   const EJEMPLO_RANGO = "Use números de página y rangos separados por comas, por ejemplo: 3-7, 10.";
   const partes = String(texto || "").split(",").map((parte) => parte.trim());
   if (partes.every((parte) => !parte)) return { error: `Escriba las páginas. ${EJEMPLO_RANGO}` };
@@ -1431,7 +1531,7 @@ function paginasDeRango(texto, total) {
     const desde = Number(m[1]);
     const hasta = m[2] === undefined ? desde : Number(m[2]);
     if (desde > hasta) return { error: `El rango ${parte} está invertido: escríbalo de menor a mayor (${hasta}-${desde}).` };
-    if (desde < 1 || hasta > total) return { error: `«${parte}» está fuera del documento: las páginas van de 1 a ${total}.` };
+    if (desde < 1 || hasta > total) return { error: `«${parte}» está fuera ${fueraDe}.` };
     for (let n = desde; n <= hasta; n++) indices.add(n - 1);
   }
   return { indices: [...indices].sort((x, y) => x - y) };
@@ -1445,9 +1545,15 @@ function mostrarMensajeRango(texto, error = false) {
 
 // «Aplicar motivo»: el motivo elegido en el panel pasa a las páginas escritas
 // en «Páginas» del documento a la vista, igual que si se eligiera a mano en
-// cada una. La posición del sello no cambia. Un texto inválido no cambia nada.
+// cada una (en una parte de un expediente, páginas del expediente). La posición
+// del sello no cambia. Un texto inválido no cambia nada.
 function aplicarMotivoARango() {
   if (estado.firmando || !estado.info || !estado.actualId || opcionPaginas() !== MODO_PAGINAS) return;
+  const exp = expedienteActual();
+  if (exp) {
+    aplicarMotivoAlExpediente(exp);
+    return;
+  }
   const rango = paginasDeRango(el.txtMotivoPaginas.value, estado.total);
   if (rango.error) {
     mostrarMensajeRango(rango.error, true);
