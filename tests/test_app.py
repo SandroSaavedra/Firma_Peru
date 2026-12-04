@@ -1025,6 +1025,56 @@ def test_pin_incorrecto_muestra_el_mensaje_de_siempre(api, pdf_multipagina, sesi
     assert not (pdf_multipagina.parent / "entrada_firmado.pdf").exists()
 
 
+def _pin_rechazado_a_mitad(codigo=0x8010006B, aceptado_antes=43, reintentado=True):
+    error = app.ErrorCNG(f"NCryptSetProperty (PIN) falló (0x{codigo:08X}) PIN", codigo=codigo)
+    error.pin_aceptado_antes = aceptado_antes
+    error.pin_reintentado = reintentado
+    return error
+
+
+@pytest.mark.parametrize("codigo", [0x8010006B, 0x80090033])
+def test_pin_rechazado_tras_aceptarlo_tiene_su_propio_mensaje(codigo):
+    texto = app.mensaje_de_error(_pin_rechazado_a_mitad(codigo))
+    assert texto == (
+        "El DNIe rechazó el PIN después de aceptarlo en 43 firmas, y el reintento también falló. "
+        "El documento no se guardó. El DNIe pudo descontar intentos del PIN: no repita la firma de "
+        "inmediato. Retire y vuelva a insertar el DNIe; si se repite, firme el expediente en partes "
+        "o envíe el registro de diagnóstico."
+    )
+    assert "Vuelva a intentarlo" not in texto
+    assert "incorrecto" not in texto
+    # el lote se detiene igual que con cualquier rechazo del PIN
+    assert app.accion_tras_error(_pin_rechazado_a_mitad(codigo)) == "detener"
+
+
+def test_pin_rechazado_tras_aceptarlo_sin_reintento_no_menciona_el_reintento():
+    texto = app.mensaje_de_error(_pin_rechazado_a_mitad(aceptado_antes=1, reintentado=False))
+    assert texto.startswith("El DNIe rechazó el PIN después de aceptarlo en 1 firma. El documento no se guardó.")
+    assert "reintento" not in texto
+
+
+def test_pin_bloqueado_tras_aceptarlo_sigue_diciendo_bloqueado():
+    texto = app.mensaje_de_error(_pin_rechazado_a_mitad(0x8010006C, reintentado=False))
+    assert texto == app._MENSAJES_CNG[0x8010006C]
+
+
+def test_pin_rechazado_sin_firmas_previas_muestra_el_mensaje_de_siempre():
+    texto = app.mensaje_de_error(_pin_rechazado_a_mitad(aceptado_antes=0, reintentado=False))
+    assert texto == app._MENSAJES_CNG[0x8010006B]
+
+
+def test_pin_rechazado_a_mitad_del_documento_llega_a_la_interfaz(api, pdf_multipagina, sesion_con_pin, monkeypatch):
+    def _rechazado(self, resumen, algoritmo):
+        raise _pin_rechazado_a_mitad(aceptado_antes=96)
+
+    monkeypatch.setattr(app.FirmanteCNG, "_firmar_resumen", _rechazado)
+    api.abrir_ruta(str(pdf_multipagina))
+    r = api.firmar({"paginas": "cada_pagina", "pin": PIN})
+    assert r["ok"] is False
+    assert r["mensaje"].startswith("El DNIe rechazó el PIN después de aceptarlo en 96 firmas")
+    assert not (pdf_multipagina.parent / "entrada_firmado.pdf").exists()
+
+
 def test_tomar_pin_saca_el_pin_de_las_opciones():
     opciones = {"paginas": "cada_pagina", "pin": PIN}
     assert app.tomar_pin(opciones) == PIN and "pin" not in opciones

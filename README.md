@@ -87,7 +87,9 @@ lo quita de la lista y deja la ventana lista para otro. Las opciones de firma se
    se detiene antes del siguiente documento, sin cortar el que se está escribiendo.
    - Si cancela el cuadro del PIN, la firma se detiene y lo que falta queda **Pendiente**.
    - Si el PIN es incorrecto o está bloqueado, la firma se detiene de inmediato
-     para no bloquear el DNIe con más intentos.
+     para no bloquear el DNIe con más intentos. Única excepción: si el DNIe
+     rechaza el PIN después de haberlo aceptado en páginas anteriores del lote,
+     esa página se reintenta una sola vez (ver **Firma real en cada página**).
    - Cualquier otro error marca ese documento con **Error** y se sigue con el siguiente.
 5. Cada firmado queda junto a su original como `<nombre>_firmado.pdf`, o en una
    sola carpeta con **Guardar todos en una carpeta** (se elige una vez al empezar).
@@ -121,6 +123,15 @@ marcada; **Todas las páginas** (una firma y el sello repetido en las demás) y
   vuelve a la interfaz.
 - Si el PIN es incorrecto o está bloqueado, la firma se detiene en el acto, sin
   reintentar, para no bloquear el DNIe.
+- Si el DNIe **rechaza el PIN después de haberlo aceptado** en páginas
+  anteriores, la aplicación vuelve a abrir la llave, espera un momento y
+  reintenta esa página **una sola vez**. Nunca reintenta dos veces seguidas sin
+  una página firmada entre medio, ni más de 3 veces en un mismo documento o
+  lote, ni con el PIN bloqueado. Si el reintento funciona, la firma sigue; si
+  falla por cualquier causa, se detiene, no se guarda el documento y el mensaje
+  indica en cuántas firmas el DNIe ya había aceptado el PIN y que no conviene
+  repetir la firma de inmediato (el DNIe pudo descontar intentos del PIN). El registro anota cada rechazo y cada reintento (nunca
+  el PIN).
 - Mientras firma se ve «Firmando página X de N». **Cancelar** se detiene antes
   de la página siguiente y **no guarda** ese documento. El `_firmado.pdf` solo
   se escribe cuando todas las páginas quedaron firmadas.

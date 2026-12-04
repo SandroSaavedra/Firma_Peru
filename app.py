@@ -118,6 +118,12 @@ _CODIGOS_DETENER = {
     0x8010002E,  # SCARD_E_NO_READERS_AVAILABLE
     0x8010001D,  # SCARD_E_NO_SERVICE
 }
+# PIN rechazado (no bloqueado): si el DNIe ya lo había aceptado en la sesión, el mensaje
+# no dice «incorrecto» (ver `_mensaje_pin_rechazado_a_mitad`).
+_CODIGOS_PIN_RECHAZADO = {
+    0x8010006B,  # SCARD_W_WRONG_CHV
+    0x80090033,  # NTE_INCORRECT_PASSWORD
+}
 MENSAJE_OCUPADO = "Espere a que termine la firma en curso."
 MENSAJE_CANCELADO_LOTE = "Se canceló la firma por lotes. Los documentos restantes quedan pendientes."
 MENSAJE_REINTENTO_AL_FINAL = "El DNIe tuvo un error momentáneo; este documento se volverá a firmar al final del lote."
@@ -148,12 +154,32 @@ def codigo_cng(error: Exception) -> int | None:
     return int(coincidencia.group(1), 16) if coincidencia else None
 
 
+def _mensaje_pin_rechazado_a_mitad(aceptado_antes: int, reintentado: bool) -> str:
+    """El DNIe rechazó el PIN de la aplicación que ya había aceptado en la sesión."""
+    firmas = "1 firma" if aceptado_antes == 1 else f"{aceptado_antes} firmas"
+    if reintentado:
+        # Rechazo + reintento: el DNIe pudo descontar dos intentos; no invitar a otro enseguida.
+        return (
+            f"El DNIe rechazó el PIN después de aceptarlo en {firmas}, y el reintento también falló. "
+            "El documento no se guardó. El DNIe pudo descontar intentos del PIN: no repita la firma de "
+            "inmediato. Retire y vuelva a insertar el DNIe; si se repite, firme el expediente en partes "
+            "o envíe el registro de diagnóstico."
+        )
+    return (
+        f"El DNIe rechazó el PIN después de aceptarlo en {firmas}. El documento no se guardó. "
+        "Vuelva a intentarlo; si se repite, firme el expediente en partes o envíe el registro de diagnóstico."
+    )
+
+
 def mensaje_de_error(error: Exception) -> str:
     """Convierte errores de CNG y de firma en un texto legible."""
     if isinstance(error, ErrorCNG) and getattr(error, "diagnostico", None):
         return str(error)  # ya es el mensaje del diagnóstico del DNIe
     if isinstance(error, ErrorCNG):
         codigo = codigo_cng(error)
+        aceptado_antes = getattr(error, "pin_aceptado_antes", 0) or 0
+        if codigo in _CODIGOS_PIN_RECHAZADO and aceptado_antes > 0:
+            return _mensaje_pin_rechazado_a_mitad(aceptado_antes, bool(getattr(error, "pin_reintentado", False)))
         if codigo in _MENSAJES_CNG:
             return _MENSAJES_CNG[codigo]
         return f"Error con el DNIe: {error}"

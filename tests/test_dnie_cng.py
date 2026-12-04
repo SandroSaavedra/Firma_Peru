@@ -132,27 +132,38 @@ class _NcryptFalso:
     y registra el orden de las llamadas. `fallo_firma` / `fallo_pin`: código que
     devuelve NCryptSignHash o la asignación del PIN. `respuestas`: códigos que
     devuelven, en orden, los primeros NCryptSignHash (después, `fallo_firma`).
+    `respuestas_pin`: lo mismo para las asignaciones del PIN (después, `fallo_pin`).
+    No duerme ni consulta los lectores: `pausas` y `consultas_lectores` lo registran.
     """
 
-    def __init__(self, monkeypatch, fallo_firma=0, fallo_pin=0, respuestas=()):
+    def __init__(self, monkeypatch, fallo_firma=0, fallo_pin=0, respuestas=(), respuestas_pin=()):
         self.llamadas = []
         self.pines = []  # bytes que recibió NCryptSetProperty("SmartCardPin")
         self.resumenes = []  # resumen que recibió cada NCryptSignHash (la firma, no el tamaño)
         self.fallo_firma = fallo_firma
         self.fallo_pin = fallo_pin
         self.respuestas = list(respuestas)
+        self.respuestas_pin = list(respuestas_pin)
+        self.pausas = []
+        self.consultas_lectores = 0
         monkeypatch.setattr(dnie_cng, "_abrir_proveedor", lambda: 101)
         monkeypatch.setattr(dnie_cng, "_abrir_llave", lambda proveedor, llave, flags=0: 201)
         monkeypatch.setattr(dnie_cng, "_FreeObject", lambda h: 0)
         monkeypatch.setattr(dnie_cng, "_SetProperty", self._set_property)
         monkeypatch.setattr(dnie_cng, "_SignHash", self._sign_hash)
         monkeypatch.setattr(dnie_cng, "cadena_intermedia", lambda c: [])
+        monkeypatch.setattr(dnie_cng, "_dormir", self.pausas.append)
+        monkeypatch.setattr(dnie_cng, "_recolectar_hechos", self._recolectar_hechos)
+
+    def _recolectar_hechos(self):
+        self.consultas_lectores += 1
+        return {"error_lectores": None, "lectores": []}
 
     def _set_property(self, handle, nombre, valor, tam, flags):
         if nombre == "SmartCardPin":
             self.pines.append(ctypes.string_at(ctypes.addressof(valor._obj), tam))
             self.llamadas.append(("pin", int(handle), flags))
-            return self.fallo_pin
+            return self.respuestas_pin.pop(0) if self.respuestas_pin else self.fallo_pin
         self.llamadas.append((nombre, int(handle), flags))
         return 0
 
@@ -268,6 +279,214 @@ def test_la_sesion_no_guarda_el_pin_como_texto(monkeypatch, material_prueba):
     sesion = _sesion(material_prueba, PIN)
     assert all(valor != PIN for valor in vars(sesion).values())
     assert PIN not in repr(vars(sesion))
+
+
+# --- PIN rechazado a mitad de la sesión, después de aceptarlo: un solo reintento ---
+
+WRONG_CHV = 0x8010006B
+CHV_BLOCKED = 0x8010006C
+INCORRECT_PASSWORD = 0x80090033
+
+
+def _llaves_contadas(monkeypatch):
+    """`_abrir_llave` y `_FreeObject` que devuelven y registran handles 201, 202, ..."""
+    abiertas, liberadas = [], []
+    monkeypatch.setattr(
+        dnie_cng, "_abrir_llave", lambda proveedor, llave, flags=0: abiertas.append(1) or 200 + len(abiertas)
+    )
+    monkeypatch.setattr(dnie_cng, "_FreeObject", lambda h: liberadas.append(int(h)) or 0)
+    return abiertas, liberadas
+
+
+def _firmar_n(firmante, n, desde=1):
+    return [firmante._firmar_resumen(bytes([i]) * 32, "sha256") for i in range(desde, desde + n)]
+
+
+@pytest.mark.parametrize("codigo", [WRONG_CHV, INCORRECT_PASSWORD])
+@pytest.mark.parametrize("donde", ["pin", "firma"])
+def test_pin_rechazado_tras_aceptarlo_se_reintenta_una_vez_con_la_llave_reabierta(
+    monkeypatch, material_prueba, caplog, codigo, donde
+):
+    caplog.set_level(logging.DEBUG)
+    if donde == "pin":  # NCryptSetProperty (PIN) falla en la 3.ª firma
+        cng = _NcryptFalso(monkeypatch, respuestas_pin=[0, 0, codigo])
+    else:  # NCryptSignHash falla en la 3.ª firma
+        cng = _NcryptFalso(monkeypatch, respuestas=[0, 0, codigo])
+    abiertas, liberadas = _llaves_contadas(monkeypatch)
+    sesion = _sesion(material_prueba, PIN)
+    with sesion as firmante:
+        assert _firmar_n(firmante, 4) == [b"FIRM"] * 4
+        assert 201 in liberadas  # la llave que recibió el PIN rechazado se suelta
+        assert sesion._pin is not None  # la sesión sigue con el PIN de la aplicación
+    assert len(abiertas) == 2  # se reabrió una sola vez
+    assert cng.pausas == [dnie_cng.PAUSA_REINTENTO_PIN]
+    assert (sesion.firmas, sesion.fallidas, sesion.reintentos_pin) == (4, 0, 1)
+    assert [c[0] for c in cng.llamadas].count("pin") == 5
+    # el reintento firma el mismo resumen, con la llave nueva, y la sesión sigue con ella
+    firmados = [r[0] for r in cng.resumenes]
+    assert firmados == ([1, 2, 3, 3, 4] if donde == "firma" else [1, 2, 3, 4])
+    assert [h for (op, h, _) in cng.llamadas if op in ("pin", "firma")][-4:] == [202, 202, 202, 202]
+    assert cng.consultas_lectores == 1  # estado de los lectores en el registro, solo ante el rechazo
+    assert "firma n.º 3" in caplog.text and "se reintenta una vez" in caplog.text
+    assert "Reintento del PIN: firma n.º 3 completada" in caplog.text
+    assert "1 reintento(s) del PIN" in caplog.text  # al cerrar
+    assert PIN not in caplog.text
+
+
+def test_reintento_del_pin_que_tambien_falla_detiene_la_sesion(monkeypatch, material_prueba, caplog):
+    caplog.set_level(logging.DEBUG)
+    cng = _NcryptFalso(monkeypatch, respuestas_pin=[0, 0, WRONG_CHV, WRONG_CHV])
+    sesion = _sesion(material_prueba, PIN)
+    buffer = sesion._pin
+    with sesion as firmante:
+        _firmar_n(firmante, 2)
+        with pytest.raises(dnie_cng.ErrorCNG) as error:
+            firmante._firmar_resumen(b"\x03" * 32, "sha256")
+        assert error.value.codigo == WRONG_CHV
+        assert error.value.pin_aceptado_antes == 2 and error.value.pin_reintentado
+        # detenida: la firma siguiente no toca la tarjeta y dice lo mismo
+        with pytest.raises(dnie_cng.ErrorCNG) as otra:
+            firmante._firmar_resumen(b"\x04" * 32, "sha256")
+        assert otra.value.codigo == WRONG_CHV
+        assert otra.value.pin_aceptado_antes == 2 and otra.value.pin_reintentado
+    assert [c[0] for c in cng.llamadas].count("pin") == 4  # 2 aceptadas + rechazo + un solo reintento
+    assert cng.pausas == [dnie_cng.PAUSA_REINTENTO_PIN]
+    assert (sesion.firmas, sesion.fallidas, sesion.reintentos_pin) == (2, 1, 1)
+    assert sesion._pin is None
+    assert ctypes.string_at(ctypes.addressof(buffer), ctypes.sizeof(buffer)) == bytes(ctypes.sizeof(buffer))
+    assert "Reintento del PIN: firma n.º 3 falló" in caplog.text
+    assert PIN not in caplog.text and PIN not in str(error.value)
+
+
+@pytest.mark.parametrize("codigo_reintento", [0x80100068, 0x8010002F, dnie_cng.NTE_SILENT_CONTEXT])
+def test_reintento_que_falla_por_otra_causa_tambien_detiene_la_sesion(
+    monkeypatch, material_prueba, caplog, codigo_reintento
+):
+    # SCARD_W_RESET_CARD, SCARD_E_COMM_DATA_LOST o NTE_SILENT_CONTEXT en el reintento: el PIN
+    # no se vuelve a presentar (en un lote, el documento siguiente comparte la sesión).
+    caplog.set_level(logging.DEBUG)
+    cng = _NcryptFalso(monkeypatch, respuestas_pin=[0, 0, WRONG_CHV, codigo_reintento])
+    sesion = _sesion(material_prueba, PIN)
+    buffer = sesion._pin
+    with sesion as firmante:
+        _firmar_n(firmante, 2)
+        with pytest.raises(dnie_cng.ErrorCNG) as error:
+            firmante._firmar_resumen(b"\x03" * 32, "sha256")
+        assert error.value.codigo == WRONG_CHV
+        assert error.value.pin_aceptado_antes == 2 and error.value.pin_reintentado
+        with pytest.raises(dnie_cng.ErrorCNG) as otra:
+            firmante._firmar_resumen(b"\x04" * 32, "sha256")
+        assert otra.value.codigo == WRONG_CHV
+    assert [c[0] for c in cng.llamadas].count("pin") == 4  # 2 aceptadas + rechazo + un solo reintento
+    assert sesion._pin is None
+    assert ctypes.string_at(ctypes.addressof(buffer), ctypes.sizeof(buffer)) == bytes(ctypes.sizeof(buffer))
+    assert PIN not in caplog.text and PIN not in str(error.value)
+
+
+def test_reintento_que_no_puede_reabrir_la_llave_detiene_la_sesion(monkeypatch, material_prueba):
+    cng = _NcryptFalso(monkeypatch, respuestas_pin=[0, WRONG_CHV])
+    abiertas = []
+
+    def abrir(proveedor, llave, flags=0):
+        abiertas.append(1)
+        if len(abiertas) > 1:
+            raise dnie_cng.ErrorCNG("NCryptOpenKey falló (0x80100069)", codigo=0x80100069)
+        return 201
+
+    monkeypatch.setattr(dnie_cng, "_abrir_llave", abrir)
+    sesion = _sesion(material_prueba, PIN)
+    with sesion as firmante:
+        _firmar_n(firmante, 1)
+        with pytest.raises(dnie_cng.ErrorCNG) as error:
+            firmante._firmar_resumen(b"\x02" * 32, "sha256")
+        assert error.value.codigo == WRONG_CHV and error.value.pin_reintentado
+        with pytest.raises(dnie_cng.ErrorCNG):
+            firmante._firmar_resumen(b"\x03" * 32, "sha256")
+    assert [c[0] for c in cng.llamadas].count("pin") == 2  # el reintento no llegó a presentar el PIN
+    assert sesion._pin is None
+
+
+def test_pin_bloqueado_tras_aceptarlo_no_se_reintenta(monkeypatch, material_prueba, caplog):
+    caplog.set_level(logging.DEBUG)
+    cng = _NcryptFalso(monkeypatch, respuestas_pin=[0, CHV_BLOCKED])
+    sesion = _sesion(material_prueba, PIN)
+    with sesion as firmante:
+        _firmar_n(firmante, 1)
+        with pytest.raises(dnie_cng.ErrorCNG) as error:
+            firmante._firmar_resumen(b"\x02" * 32, "sha256")
+    assert error.value.codigo == CHV_BLOCKED
+    assert error.value.pin_aceptado_antes == 1 and not error.value.pin_reintentado
+    assert [c[0] for c in cng.llamadas].count("pin") == 2
+    assert cng.pausas == [] and sesion.reintentos_pin == 0
+    assert "no se reintenta" in caplog.text
+
+
+def test_rechazos_separados_por_firmas_aceptadas_se_reintentan_cada_uno(monkeypatch, material_prueba):
+    cng = _NcryptFalso(monkeypatch, respuestas_pin=[0, WRONG_CHV, 0, 0, INCORRECT_PASSWORD, 0])
+    sesion = _sesion(material_prueba, PIN)
+    with sesion as firmante:
+        assert _firmar_n(firmante, 5) == [b"FIRM"] * 5
+    assert (sesion.firmas, sesion.fallidas, sesion.reintentos_pin) == (5, 0, 2)
+    assert len(cng.pausas) == 2
+    assert [c[0] for c in cng.llamadas].count("pin") == 7
+
+
+def test_el_tope_de_reintentos_del_pin_por_sesion_se_respeta(monkeypatch, material_prueba, caplog):
+    caplog.set_level(logging.DEBUG)
+    tope = dnie_cng.MAX_REINTENTOS_PIN
+    # firma 1 aceptada; luego cada firma se rechaza y su reintento pasa, hasta agotar el tope
+    cng = _NcryptFalso(monkeypatch, respuestas_pin=[0] + [WRONG_CHV, 0] * tope + [WRONG_CHV])
+    sesion = _sesion(material_prueba, PIN)
+    with sesion as firmante:
+        assert _firmar_n(firmante, 1 + tope) == [b"FIRM"] * (1 + tope)
+        with pytest.raises(dnie_cng.ErrorCNG) as error:
+            firmante._firmar_resumen(b"\xff" * 32, "sha256")
+    assert error.value.codigo == WRONG_CHV
+    assert error.value.pin_aceptado_antes == 1 + tope and not error.value.pin_reintentado
+    assert sesion.reintentos_pin == tope and len(cng.pausas) == tope
+    assert [c[0] for c in cng.llamadas].count("pin") == 1 + 2 * tope + 1
+    assert "tope" in caplog.text
+
+
+def test_rechazo_en_la_primera_firma_no_se_reintenta_ni_cuenta_como_aceptado(monkeypatch, material_prueba):
+    cng = _NcryptFalso(monkeypatch, respuestas_pin=[WRONG_CHV, 0])
+    sesion = _sesion(material_prueba, PIN)
+    with sesion as firmante:
+        with pytest.raises(dnie_cng.ErrorCNG) as error:
+            firmante._firmar_resumen(b"\x01" * 32, "sha256")
+    assert error.value.pin_aceptado_antes == 0 and not error.value.pin_reintentado
+    assert cng.pausas == [] and [c[0] for c in cng.llamadas].count("pin") == 1
+
+
+def test_pin_incorrecto_en_el_cuadro_de_windows_tras_firmas_no_se_reintenta(monkeypatch, material_prueba):
+    # el DNIe exige su cuadro: el PIN lo escribe el usuario en Windows, no es el de la aplicación
+    cng = _NcryptFalso(monkeypatch, respuestas=[NTE_SILENT_CONTEXT, 0, WRONG_CHV])
+    sesion = _sesion_con_aviso(material_prueba, PIN, [])
+    with sesion as firmante:
+        _firmar_n(firmante, 1)
+        with pytest.raises(dnie_cng.ErrorCNG) as error:
+            firmante._firmar_resumen(b"\x02" * 32, "sha256")
+    assert error.value.codigo == WRONG_CHV
+    assert error.value.pin_aceptado_antes == 0 and not error.value.pin_reintentado
+    assert cng.pausas == [] and sesion.reintentos_pin == 0
+
+
+def test_una_consulta_de_lectores_que_falla_no_impide_el_reintento(monkeypatch, material_prueba):
+    cng = _NcryptFalso(monkeypatch, respuestas_pin=[0, WRONG_CHV])
+
+    def _roto():
+        raise OSError("WinSCard no responde")
+
+    monkeypatch.setattr(dnie_cng, "_recolectar_hechos", _roto)
+    sesion = _sesion(material_prueba, PIN)
+    with sesion as firmante:
+        assert _firmar_n(firmante, 2) == [b"FIRM"] * 2
+    assert sesion.reintentos_pin == 1 and len(cng.pausas) == 1
+
+
+def test_error_cng_sin_datos_del_pin_por_omision():
+    error = dnie_cng.ErrorCNG("NCryptSignHash falló (0x8010006B)", codigo=WRONG_CHV)
+    assert error.pin_aceptado_antes == 0 and error.pin_reintentado is False
 
 
 # --- DNIe que no acepta el PIN en silencio (DNIe 3.0): el cuadro de Windows en cada firma

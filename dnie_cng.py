@@ -11,8 +11,9 @@ solo PIN para muchas firmas) entrega el PIN a la llave con NCryptSetProperty
 antes de cada NCryptSignHash y firma con NCRYPT_SILENT_FLAG, sin el cuadro de
 Windows. El PIN vive solo en un búfer de ctypes que se borra al cerrar la
 sesión o en cuanto el PIN falla; nunca se registra, ni va en un error, ni se
-devuelve. Un PIN incorrecto o bloqueado detiene la sesión: no se reintenta.
-Si la tarjeta rechaza el PIN en silencio (NTE_SILENT_CONTEXT, p. ej. el DNIe
+devuelve. Un PIN incorrecto o bloqueado detiene la sesión: no se reintenta,
+salvo un único reintento cuando el DNIe rechaza el PIN que ya aceptó en esa
+sesión (ver `SesionFirma`). Si la tarjeta rechaza el PIN en silencio (NTE_SILENT_CONTEXT, p. ej. el DNIe
 3.0), la sesión borra el PIN y sigue con el cuadro del PIN de Windows en cada
 firma (`SesionFirma.pin_por_firma`). Con el PIN de la aplicación, el DNIe 3.0
 se firma antes por PKCS#11 si está el módulo de IDEMIA (`dnie_pkcs11`), con el
@@ -74,6 +75,14 @@ CODIGOS_PIN = {
     0x8010006C,  # SCARD_W_CHV_BLOCKED
     0x80090033,  # NTE_INCORRECT_PASSWORD
 }
+# Rechazos del PIN de la aplicación que se reintentan UNA vez si el DNIe ya lo aceptó en la
+# sesión (visto tras 43 y 96 firmas con el mismo PIN). Nunca SCARD_W_CHV_BLOCKED (0x8010006C).
+CODIGOS_PIN_REINTENTABLES = {
+    0x8010006B,  # SCARD_W_WRONG_CHV
+    0x80090033,  # NTE_INCORRECT_PASSWORD
+}
+MAX_REINTENTOS_PIN = 3  # reintentos del PIN por sesión de firma
+PAUSA_REINTENTO_PIN = 0.5  # segundos entre el rechazo y el reintento, con la llave ya reabierta
 
 _HASH_CNG = {"sha1": "SHA1", "sha256": "SHA256", "sha384": "SHA384", "sha512": "SHA512"}
 
@@ -181,12 +190,24 @@ class ErrorCNG(RuntimeError):
     Error de CNG / tarjeta. `codigo`: SECURITY_STATUS de Windows, si se conoce.
     `diagnostico`: código de `diagnostico_dnie` cuando el mensaje ya es el del
     diagnóstico (se muestra tal cual al usuario).
+    `pin_aceptado_antes`: firmas que el DNIe ya había aceptado con el PIN de la
+    aplicación en la sesión cuando la detuvo un rechazo del PIN (0 = ninguna).
+    `pin_reintentado`: ese rechazo ya se reintentó una vez con la llave reabierta.
     """
 
-    def __init__(self, mensaje: str = "", codigo: int | None = None, diagnostico: str | None = None):
+    def __init__(
+        self,
+        mensaje: str = "",
+        codigo: int | None = None,
+        diagnostico: str | None = None,
+        pin_aceptado_antes: int = 0,
+        pin_reintentado: bool = False,
+    ):
         super().__init__(mensaje)
         self.codigo = codigo
         self.diagnostico = diagnostico
+        self.pin_aceptado_antes = pin_aceptado_antes
+        self.pin_reintentado = pin_reintentado
 
 
 def _verificar(status, operacion):
@@ -763,6 +784,22 @@ class FirmanteDeSesion(FirmanteCNG):
         return self.sesion._firmar(self, resumen, digest_algorithm)
 
 
+def _describir_lectores() -> str:
+    """
+    Estado de los lectores de WinSCard para el registro, ante un rechazo del PIN.
+    Solo lectura (`diagnostico_dnie.recolectar_hechos`: no se conecta a la
+    tarjeta ni le pide el PIN). Nunca lanza.
+    """
+    try:
+        hechos = _recolectar_hechos()
+        lectores, error = hechos.get("lectores"), hechos.get("error_lectores")
+        if lectores is None:
+            return f"no se pudieron consultar (error 0x{error & 0xFFFFFFFF:08X})" if error else "no se pudieron consultar"
+        return "; ".join(str(lector) for lector in lectores) or "ningún lector"
+    except Exception as e:  # noqa: BLE001 - el registro nunca debe impedir firmar
+        return f"no se pudieron consultar ({type(e).__name__})"
+
+
 class SesionFirma:
     """
     Firma varios documentos con UNA sola apertura del proveedor y de la llave:
@@ -791,6 +828,15 @@ class SesionFirma:
     `pin_por_firma` queda en True, se llama UNA vez a `al_pedir_pin_por_firma`
     (si se dio) y se repite esa misma firma una sola vez. Un PIN incorrecto en
     el cuadro de Windows también detiene la sesión.
+
+    Segunda excepción: el DNIe rechaza el PIN de la aplicación (SCARD_W_WRONG_CHV
+    o NTE_INCORRECT_PASSWORD, nunca SCARD_W_CHV_BLOCKED) después de haberlo
+    aceptado en esta sesión. La sesión suelta la llave, abre otra limpia, espera
+    `PAUSA_REINTENTO_PIN`, vuelve a asignar el PIN y repite esa misma firma UNA
+    vez. Nunca dos reintentos sin una firma aceptada entre ellos (cada firma
+    aceptada devuelve el contador de intentos del DNIe a su máximo) y como mucho
+    `MAX_REINTENTOS_PIN` por sesión. Si el reintento falla, la sesión se detiene
+    como siempre y el error lleva `pin_aceptado_antes` y `pin_reintentado`.
     """
 
     def __init__(
@@ -813,6 +859,13 @@ class SesionFirma:
         self._error_pin: int | None = None  # código del PIN rechazado: la sesión queda detenida
         self._pin_por_firma = False  # True: la tarjeta exige el cuadro de Windows en cada firma
         self._al_pedir_pin_por_firma = al_pedir_pin_por_firma
+        self.reintentos_pin = 0  # rechazos del PIN de la aplicación reintentados en la sesión
+        self._firmas_desde_reintento = 0  # firmas aceptadas desde el último reintento del PIN
+        # Datos del rechazo que detuvo la sesión, para repetirlos en las firmas siguientes.
+        self._pin_aceptado_antes = 0
+        self._pin_reintentado = False
+        self._abierta_en: float | None = None  # time.monotonic() al abrir la sesión
+        self._ultima_firma_en: float | None = None  # time.monotonic() de la última firma aceptada
 
     @property
     def pin_por_firma(self) -> bool:
@@ -833,6 +886,7 @@ class SesionFirma:
             self._borrar_pin()
             raise
         self._proveedor, self._handle = proveedor, handle
+        self._abierta_en = time.monotonic()
         self.firmante._asignar_ventana(handle)  # una sola vez para toda la sesión
         logger.info(
             "Sesión de firma abierta: proveedor y llave abiertos 1 vez (PIN provisto: %s).",
@@ -866,10 +920,11 @@ class SesionFirma:
         if proveedor is not None:
             _FreeObject(proveedor)
             logger.info(
-                "Sesión de firma cerrada: %d firma(s) realizada(s) y %d intento(s) fallido(s) "
-                "con una sola apertura de la llave.",
+                "Sesión de firma cerrada: %d firma(s) realizada(s), %d intento(s) fallido(s) "
+                "y %d reintento(s) del PIN con una sola apertura del proveedor.",
                 self.firmas,
                 self.fallidas,
+                self.reintentos_pin,
             )
 
     def _pasar_a_pin_por_firma(self):
@@ -878,11 +933,7 @@ class SesionFirma:
         self._pin_por_firma = True
         # La llave que recibió «SmartCardPin» se suelta y se abre otra limpia, con la
         # misma ventana, para que el cuadro de Windows no herede ese estado.
-        viejo, self._handle = self._handle, None
-        if viejo is not None:
-            _FreeObject(viejo)
-        self._handle = _abrir_llave(self._proveedor, self._llave)
-        self.firmante._asignar_ventana(self._handle)
+        self._reabrir_llave()
         logger.warning(
             "Sesión de firma: el DNIe exige su propio cuadro del PIN en cada firma (0x%08X); "
             "se continúa con el PIN de Windows por página.",
@@ -894,6 +945,81 @@ class SesionFirma:
             except Exception:  # noqa: BLE001 - el aviso es informativo
                 logger.debug("No se pudo avisar que el PIN se pedirá en cada firma", exc_info=True)
 
+    def _reabrir_llave(self):
+        """Suelta la llave abierta y abre otra limpia en el mismo proveedor, con la misma ventana."""
+        viejo, self._handle = self._handle, None
+        if viejo is not None:
+            _FreeObject(viejo)
+        self._handle = _abrir_llave(self._proveedor, self._llave)
+        self.firmante._asignar_ventana(self._handle)
+
+    def _firmar_con_pin(self, firmante: FirmanteCNG, resumen: bytes, digest_algorithm: str) -> bytes:
+        """Asigna el PIN de la aplicación a la llave y firma en silencio."""
+        self._asignar_pin()
+        return firmante._firmar_con_handle(self._handle, resumen, digest_algorithm, True)
+
+    def _ms_desde(self, instante: float | None) -> int | None:
+        return None if instante is None else int((time.monotonic() - instante) * 1000)
+
+    def _decidir_reintento_pin(self, error: ErrorCNG) -> bool:
+        """
+        Registra un rechazo del PIN de la aplicación (nunca el PIN) y decide si
+        esa firma se reintenta una vez: solo si el DNIe ya aceptó el PIN en la
+        sesión, hubo una firma aceptada desde el reintento anterior, el PIN no
+        está bloqueado y no se alcanzó `MAX_REINTENTOS_PIN`.
+        """
+        if error.codigo not in CODIGOS_PIN_REINTENTABLES:
+            motivo = "no se reintenta: el PIN está bloqueado o el código no es reintentable"
+        elif self.firmas == 0:
+            motivo = "no se reintenta: el DNIe todavía no había aceptado el PIN en esta sesión"
+        elif self._firmas_desde_reintento == 0:
+            motivo = "no se reintenta: no hubo una firma aceptada desde el reintento anterior"
+        elif self.reintentos_pin >= MAX_REINTENTOS_PIN:
+            motivo = f"no se reintenta: se alcanzó el tope de {MAX_REINTENTOS_PIN} reintento(s) por sesión"
+        else:
+            motivo = None
+        desde_ultima = self._ms_desde(self._ultima_firma_en)
+        logger.warning(
+            "Sesión de firma: el DNIe rechazó el PIN de la aplicación en la firma n.º %d (%s), "
+            "a %s ms de abrir la sesión y %s; %s.",
+            self.firmas + 1,
+            error,
+            self._ms_desde(self._abierta_en),
+            "sin firmas aceptadas antes" if desde_ultima is None else f"a {desde_ultima} ms de la última firma aceptada",
+            motivo or f"se reintenta una vez (reintento {self.reintentos_pin + 1} de {MAX_REINTENTOS_PIN})",
+        )
+        logger.info("Estado de los lectores al rechazar el PIN: %s.", _describir_lectores())
+        return motivo is None
+
+    def _reintentar_pin(
+        self, firmante: FirmanteCNG, resumen: bytes, digest_algorithm: str, rechazo: ErrorCNG
+    ) -> bytes:
+        """
+        Misma firma, una sola vez: llave reabierta, pausa breve y el PIN asignado de nuevo.
+        Si el reintento falla por cualquier causa se lanza el rechazo original (código del
+        PIN) para que la sesión se detenga: ninguna firma posterior vuelve a presentar el
+        PIN sin una firma aceptada en medio.
+        """
+        self.reintentos_pin += 1
+        self._firmas_desde_reintento = 0
+        numero = self.firmas + 1
+        inicio = time.monotonic()
+        try:
+            self._reabrir_llave()
+            _dormir(PAUSA_REINTENTO_PIN)
+            firma = self._firmar_con_pin(firmante, resumen, digest_algorithm)
+        except Exception as e:  # noqa: BLE001 - cualquier fallo del reintento detiene la sesión
+            logger.warning(
+                "Reintento del PIN: firma n.º %d falló en %d ms (%s).", numero, self._ms_desde(inicio), e
+            )
+            if isinstance(e, ErrorCNG) and e.codigo in CODIGOS_PIN:
+                raise
+            raise rechazo from e
+        logger.warning(
+            "Reintento del PIN: firma n.º %d completada en %d ms; la sesión sigue.", numero, self._ms_desde(inicio)
+        )
+        return firma
+
     def _firmar(self, firmante: FirmanteCNG, resumen: bytes, digest_algorithm: str) -> bytes:
         if self._handle is None:
             raise ErrorCNG("La sesión de firma está cerrada.")
@@ -901,28 +1027,47 @@ class SesionFirma:
             raise ErrorCNG(
                 f"La sesión de firma se detuvo porque el DNIe rechazó el PIN (0x{self._error_pin:08X}).",
                 codigo=self._error_pin,
+                pin_aceptado_antes=self._pin_aceptado_antes,
+                pin_reintentado=self._pin_reintentado,
             )
+        reintentado = False
         try:
             if self._pin is not None:
                 try:
-                    self._asignar_pin()
-                    firma = firmante._firmar_con_handle(self._handle, resumen, digest_algorithm, True)
+                    firma = self._firmar_con_pin(firmante, resumen, digest_algorithm)
                 except ErrorCNG as e:
-                    if e.codigo != NTE_SILENT_CONTEXT:
+                    if e.codigo == NTE_SILENT_CONTEXT:
+                        # La tarjeta no se tocó: misma firma, una sola vez, con el cuadro de Windows.
+                        self._pasar_a_pin_por_firma()
+                        firma = firmante._firmar_con_handle(self._handle, resumen, digest_algorithm)
+                    elif e.codigo in CODIGOS_PIN and self._decidir_reintento_pin(e):
+                        reintentado = True
+                        firma = self._reintentar_pin(firmante, resumen, digest_algorithm, e)
+                    else:
                         raise
-                    # La tarjeta no se tocó: misma firma, una sola vez, con el cuadro de Windows.
-                    self._pasar_a_pin_por_firma()
-                    firma = firmante._firmar_con_handle(self._handle, resumen, digest_algorithm)
             else:
                 firma = firmante._firmar_con_handle(self._handle, resumen, digest_algorithm)
         except ErrorCNG as e:
             self.fallidas += 1
             if self.pin_provisto and e.codigo in CODIGOS_PIN:
                 # Ni otro intento ni otra firma con este PIN: podría bloquear el DNIe.
+                # Con el PIN de la aplicación aún en uso, el error dice cuántas firmas ya
+                # lo aceptaron (con el cuadro de Windows el PIN lo escribió el usuario).
+                self._pin_aceptado_antes = self.firmas if self._pin is not None else 0
+                self._pin_reintentado = reintentado
+                e.pin_aceptado_antes, e.pin_reintentado = self._pin_aceptado_antes, reintentado
                 self._error_pin = e.codigo
                 self._borrar_pin()
-                logger.warning("Sesión de firma detenida: el DNIe rechazó el PIN provisto (0x%08X).", e.codigo)
+                logger.warning(
+                    "Sesión de firma detenida: el DNIe rechazó el PIN provisto (0x%08X) tras %d firma(s) "
+                    "aceptada(s) con él; reintentado: %s.",
+                    e.codigo,
+                    self._pin_aceptado_antes,
+                    "sí" if reintentado else "no",
+                )
             raise
         self.firmas += 1
-        logger.info("Sesión de firma: firma n.º %d completada con la misma llave abierta.", self.firmas)
+        self._firmas_desde_reintento += 1
+        self._ultima_firma_en = time.monotonic()
+        logger.info("Sesión de firma: firma n.º %d completada con la sesión abierta.", self.firmas)
         return firma
