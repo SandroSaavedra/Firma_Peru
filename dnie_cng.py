@@ -81,7 +81,13 @@ CODIGOS_PIN_REINTENTABLES = {
     0x8010006B,  # SCARD_W_WRONG_CHV
     0x80090033,  # NTE_INCORRECT_PASSWORD
 }
-MAX_REINTENTOS_PIN = 3  # reintentos del PIN por sesión de firma
+# Fallos de la sesión, sin relación con el PIN, que se reintentan UNA vez igual que un rechazo
+# del PIN (mismas condiciones y mismo tope): el DNIe CJCOP3 perdió el contenedor de la llave en
+# NCryptSignHash tras 262 y tras 43 firmas aceptadas en la misma sesión.
+CODIGOS_SESION_REINTENTABLES = {
+    0x80100030,  # SCARD_E_NO_KEY_CONTAINER
+}
+MAX_REINTENTOS_PIN = 3  # reintentos por sesión de firma (PIN rechazado o contenedor perdido)
 PAUSA_REINTENTO_PIN = 0.5  # segundos entre el rechazo y el reintento, con la llave ya reabierta
 
 _HASH_CNG = {"sha1": "SHA1", "sha256": "SHA256", "sha384": "SHA384", "sha512": "SHA512"}
@@ -837,6 +843,13 @@ class SesionFirma:
     aceptada devuelve el contador de intentos del DNIe a su máximo) y como mucho
     `MAX_REINTENTOS_PIN` por sesión. Si el reintento falla, la sesión se detiene
     como siempre y el error lleva `pin_aceptado_antes` y `pin_reintentado`.
+
+    El mismo reintento, con las mismas condiciones y el mismo tope compartido,
+    se aplica cuando el DNIe pierde el contenedor de la llave a mitad de la
+    sesión (SCARD_E_NO_KEY_CONTAINER, ver `CODIGOS_SESION_REINTENTABLES`). No es
+    un rechazo del PIN: si el reintento falla con un código del PIN, la sesión
+    se detiene por el PIN; si falla por otra causa, se lanza el error original y
+    la sesión no se detiene.
     """
 
     def __init__(
@@ -859,7 +872,8 @@ class SesionFirma:
         self._error_pin: int | None = None  # código del PIN rechazado: la sesión queda detenida
         self._pin_por_firma = False  # True: la tarjeta exige el cuadro de Windows en cada firma
         self._al_pedir_pin_por_firma = al_pedir_pin_por_firma
-        self.reintentos_pin = 0  # rechazos del PIN de la aplicación reintentados en la sesión
+        # Firmas reintentadas en la sesión (PIN de la aplicación rechazado o contenedor perdido).
+        self.reintentos_pin = 0
         self._firmas_desde_reintento = 0  # firmas aceptadas desde el último reintento del PIN
         # Datos del rechazo que detuvo la sesión, para repetirlos en las firmas siguientes.
         self._pin_aceptado_antes = 0
@@ -921,7 +935,7 @@ class SesionFirma:
             _FreeObject(proveedor)
             logger.info(
                 "Sesión de firma cerrada: %d firma(s) realizada(s), %d intento(s) fallido(s) "
-                "y %d reintento(s) del PIN con una sola apertura del proveedor.",
+                "y %d reintento(s) de firma con una sola apertura del proveedor.",
                 self.firmas,
                 self.fallidas,
                 self.reintentos_pin,
@@ -963,15 +977,21 @@ class SesionFirma:
 
     def _decidir_reintento_pin(self, error: ErrorCNG) -> bool:
         """
-        Registra un rechazo del PIN de la aplicación (nunca el PIN) y decide si
-        esa firma se reintenta una vez: solo si el DNIe ya aceptó el PIN en la
-        sesión, hubo una firma aceptada desde el reintento anterior, el PIN no
-        está bloqueado y no se alcanzó `MAX_REINTENTOS_PIN`.
+        Registra un rechazo del PIN de la aplicación o la pérdida del contenedor
+        de la llave (nunca el PIN) y decide si esa firma se reintenta una vez:
+        solo si el DNIe ya aceptó el PIN en la sesión, hubo una firma aceptada
+        desde el reintento anterior, el PIN no está bloqueado y no se alcanzó
+        `MAX_REINTENTOS_PIN` (tope compartido por ambos casos).
         """
-        if error.codigo not in CODIGOS_PIN_REINTENTABLES:
+        contenedor = error.codigo in CODIGOS_SESION_REINTENTABLES
+        if not contenedor and error.codigo not in CODIGOS_PIN_REINTENTABLES:
             motivo = "no se reintenta: el PIN está bloqueado o el código no es reintentable"
         elif self.firmas == 0:
-            motivo = "no se reintenta: el DNIe todavía no había aceptado el PIN en esta sesión"
+            motivo = (
+                "no se reintenta: todavía no había firmas aceptadas en esta sesión"
+                if contenedor
+                else "no se reintenta: el DNIe todavía no había aceptado el PIN en esta sesión"
+            )
         elif self._firmas_desde_reintento == 0:
             motivo = "no se reintenta: no hubo una firma aceptada desde el reintento anterior"
         elif self.reintentos_pin >= MAX_REINTENTOS_PIN:
@@ -980,15 +1000,21 @@ class SesionFirma:
             motivo = None
         desde_ultima = self._ms_desde(self._ultima_firma_en)
         logger.warning(
-            "Sesión de firma: el DNIe rechazó el PIN de la aplicación en la firma n.º %d (%s), "
-            "a %s ms de abrir la sesión y %s; %s.",
+            "Sesión de firma: el DNIe %s en la firma n.º %d (%s), a %s ms de abrir la sesión y %s; %s.",
+            f"perdió el contenedor de la llave (0x{error.codigo:08X})"
+            if contenedor
+            else "rechazó el PIN de la aplicación",
             self.firmas + 1,
             error,
             self._ms_desde(self._abierta_en),
             "sin firmas aceptadas antes" if desde_ultima is None else f"a {desde_ultima} ms de la última firma aceptada",
             motivo or f"se reintenta una vez (reintento {self.reintentos_pin + 1} de {MAX_REINTENTOS_PIN})",
         )
-        logger.info("Estado de los lectores al rechazar el PIN: %s.", _describir_lectores())
+        logger.info(
+            "Estado de los lectores al %s: %s.",
+            "perder el contenedor de la llave" if contenedor else "rechazar el PIN",
+            _describir_lectores(),
+        )
         return motivo is None
 
     def _reintentar_pin(
@@ -996,27 +1022,32 @@ class SesionFirma:
     ) -> bytes:
         """
         Misma firma, una sola vez: llave reabierta, pausa breve y el PIN asignado de nuevo.
-        Si el reintento falla por cualquier causa se lanza el rechazo original (código del
-        PIN) para que la sesión se detenga: ninguna firma posterior vuelve a presentar el
-        PIN sin una firma aceptada en medio.
+        Si el reintento falla con un código del PIN se lanza ese error; si falla por otra
+        causa se lanza el error original. Tras un rechazo del PIN la sesión se detiene en
+        ambos casos: ninguna firma posterior vuelve a presentar el PIN sin una firma
+        aceptada en medio. Tras perder el contenedor de la llave, solo un código del PIN
+        la detiene.
         """
         self.reintentos_pin += 1
         self._firmas_desde_reintento = 0
         numero = self.firmas + 1
         inicio = time.monotonic()
+        etiqueta = (
+            "Reintento tras perder el contenedor de la llave"
+            if rechazo.codigo in CODIGOS_SESION_REINTENTABLES
+            else "Reintento del PIN"
+        )
         try:
             self._reabrir_llave()
             _dormir(PAUSA_REINTENTO_PIN)
             firma = self._firmar_con_pin(firmante, resumen, digest_algorithm)
-        except Exception as e:  # noqa: BLE001 - cualquier fallo del reintento detiene la sesión
-            logger.warning(
-                "Reintento del PIN: firma n.º %d falló en %d ms (%s).", numero, self._ms_desde(inicio), e
-            )
+        except Exception as e:  # noqa: BLE001 - se informa el código del PIN o el error original
+            logger.warning("%s: firma n.º %d falló en %d ms (%s).", etiqueta, numero, self._ms_desde(inicio), e)
             if isinstance(e, ErrorCNG) and e.codigo in CODIGOS_PIN:
                 raise
             raise rechazo from e
         logger.warning(
-            "Reintento del PIN: firma n.º %d completada en %d ms; la sesión sigue.", numero, self._ms_desde(inicio)
+            "%s: firma n.º %d completada en %d ms; la sesión sigue.", etiqueta, numero, self._ms_desde(inicio)
         )
         return firma
 
@@ -1040,7 +1071,9 @@ class SesionFirma:
                         # La tarjeta no se tocó: misma firma, una sola vez, con el cuadro de Windows.
                         self._pasar_a_pin_por_firma()
                         firma = firmante._firmar_con_handle(self._handle, resumen, digest_algorithm)
-                    elif e.codigo in CODIGOS_PIN and self._decidir_reintento_pin(e):
+                    elif (
+                        e.codigo in CODIGOS_PIN or e.codigo in CODIGOS_SESION_REINTENTABLES
+                    ) and self._decidir_reintento_pin(e):
                         reintentado = True
                         firma = self._reintentar_pin(firmante, resumen, digest_algorithm, e)
                     else:

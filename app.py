@@ -99,6 +99,11 @@ _MENSAJES_CNG = {
     0x8010002E: "No hay lectores de tarjetas conectados.",
     0x8010001D: "El servicio de tarjetas inteligentes de Windows no está en ejecución.",
     0x80090016: "No se encontró la llave de firma en el DNIe.",
+    # SCARD_E_NO_KEY_CONTAINER: la sesión de firma ya lo reintentó una vez si correspondía.
+    0x80100030: (
+        "El DNIe perdió la conexión con la llave de firma durante la operación. El documento no se firmó. "
+        "Retire y vuelva a insertar el DNIe e intente de nuevo; si se repite, envíe el registro de diagnóstico."
+    ),
 }
 # En un lote: el usuario canceló el cuadro del PIN -> se detiene y lo que falta queda pendiente.
 _CODIGOS_CANCELADO = {

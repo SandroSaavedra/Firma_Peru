@@ -1075,6 +1075,21 @@ def test_pin_rechazado_a_mitad_del_documento_llega_a_la_interfaz(api, pdf_multip
     assert not (pdf_multipagina.parent / "entrada_firmado.pdf").exists()
 
 
+def test_contenedor_de_la_llave_perdido_tiene_su_mensaje():
+    # SCARD_E_NO_KEY_CONTAINER: la sesión ya lo reintentó una vez; no es un problema del PIN
+    error = app.ErrorCNG("NCryptSignHash falló (0x80100030)", codigo=0x80100030)
+    error.pin_aceptado_antes = 262
+    texto = app.mensaje_de_error(error)
+    assert texto == app._MENSAJES_CNG[0x80100030]
+    assert texto == (
+        "El DNIe perdió la conexión con la llave de firma durante la operación. El documento no se firmó. "
+        "Retire y vuelva a insertar el DNIe e intente de nuevo; si se repite, envíe el registro de diagnóstico."
+    )
+    assert "PIN" not in texto
+    # el lote sigue igual que antes con este código
+    assert app.accion_tras_error(error) == "continuar"
+
+
 def test_tomar_pin_saca_el_pin_de_las_opciones():
     opciones = {"paginas": "cada_pagina", "pin": PIN}
     assert app.tomar_pin(opciones) == PIN and "pin" not in opciones

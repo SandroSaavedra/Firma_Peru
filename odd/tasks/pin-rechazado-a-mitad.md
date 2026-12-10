@@ -19,6 +19,7 @@ Log evidence (2026-12-04, `firmador.log`): signing `EXP TEC NE-JUN-15 (1).pdf` (
 ## Tasks
 - [x] T1 Retry once + diagnostics in `SesionFirma` + tests (`tests/test_dnie_cng.py`). Route: delegated writer (trigger: 2+ non-trivial files, preparation reading of the session tests).
 - [x] T2 Distinct message in `app.py` + test + README. Route: same delegated writer.
+- [x] T3 Also retry once on `SCARD_E_NO_KEY_CONTAINER` (0x80100030) mid-session, same caps as the PIN retry; truthful message in `app.py`; tests; README. Route: delegated writer (trigger: 2+ non-trivial files). Evidence: `prueba/firmador.log` 2026-12-10 15:20 — `EXPEDIENTE DIGITAL NE-AMA-04 - C.P CANJO Y MIRAFLORES.pdf` (495 pages) failed on `NCryptSignHash` with 0x80100030 after 262 accepted signatures; also 2026-12-04 09:57 after 43. Authorized by user 2026-12-10 ("si"). Out of scope: 0x8010006A (may be PIN-related), generic retry of any error, resuming from the last finished part.
 
 ## Acceptance criteria
 - Session with PIN: success, success, WRONG_CHV, then retry succeeds → document signs; one retry logged.
@@ -44,4 +45,5 @@ Log evidence (2026-12-04, `firmador.log`): signing `EXP TEC NE-JUN-15 (1).pdf` (
 - GREEN: same command → 500 passed.
 - Independent verifier (high risk, RDD off): FAIL with one blocker — a retry that failed with a non-PIN code (e.g. SCARD_W_RESET_CARD) did not stop the session, so the next batch document presented the PIN again with no accepted signature in between. Plus a design note: after a failed retry the message invited an immediate new attempt.
 - Work-unit commit: `f54f134` (T1+T2+correction). Next: user tests the 597-page document with the real DNIe and shares `firmador.log`.
+- T3 (2026-12-10, delegated writer): new `CODIGOS_SESION_REINTENTABLES = {0x80100030}` (not in `CODIGOS_PIN`) routed through `_decidir_reintento_pin` / `_reintentar_pin` with the shared `MAX_REINTENTOS_PIN` budget; truthful log wording ("perdió el contenedor de la llave"); close log says "reintento(s) de firma"; a failed retry that does not end in a PIN code re-raises 0x80100030 and does not PIN-stop the session; `_MENSAJES_CNG[0x80100030]` added, batch sets unchanged; README bullet. RED: 11 failed, 502 passed; GREEN: 513 passed; parent spot check: 513 passed. Not yet verified with the real card. RDD off: no native review.
 - Correction (parent, inline): `_reintentar_pin` now re-raises the original PIN rejection on any retry failure (session stops, PIN zeroed); the failed-retry message warns that the DNIe may have lost attempts and not to repeat immediately; README updated. RED: 4 new dnie_cng tests + 2 message cases failed; GREEN: 504 passed.
