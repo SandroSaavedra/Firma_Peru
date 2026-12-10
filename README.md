@@ -132,10 +132,13 @@ marcada; **Todas las páginas** (una firma y el sello repetido en las demás) y
   indica en cuántas firmas el DNIe ya había aceptado el PIN y que no conviene
   repetir la firma de inmediato (el DNIe pudo descontar intentos del PIN). El registro anota cada rechazo y cada reintento (nunca
   el PIN).
-- El mismo reintento único, con los mismos límites, se aplica cuando el DNIe
-  pierde por un momento el contenedor de la llave a mitad del documento
-  (`0x80100030`). Si no se recupera, no se guarda el documento y el mensaje
-  pide retirar y volver a insertar el DNIe.
+- El mismo reintento único de esa página se aplica cuando el DNIe pierde por
+  un momento el contenedor de la llave a mitad del documento (`0x80100030`).
+  Como no es un rechazo del PIN, no tiene un límite fijo por documento o lote:
+  se reintenta cada vez que ocurre, siempre que haya al menos una página
+  firmada desde el reintento anterior (de cualquier tipo). Si no se recupera,
+  no se guarda el documento y el mensaje pide retirar y volver a insertar el
+  DNIe.
 - Mientras firma se ve «Firmando página X de N». **Cancelar** se detiene antes
   de la página siguiente y **no guarda** ese documento. El `_firmado.pdf` solo
   se escribe cuando todas las páginas quedaron firmadas.

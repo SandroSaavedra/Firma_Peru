@@ -328,8 +328,10 @@ def test_pin_rechazado_tras_aceptarlo_se_reintenta_una_vez_con_la_llave_reabiert
     assert [h for (op, h, _) in cng.llamadas if op in ("pin", "firma")][-4:] == [202, 202, 202, 202]
     assert cng.consultas_lectores == 1  # estado de los lectores en el registro, solo ante el rechazo
     assert "firma n.º 3" in caplog.text and "se reintenta una vez" in caplog.text
+    assert "(reintento 1 de 3)" in caplog.text
     assert "Reintento del PIN: firma n.º 3 completada" in caplog.text
-    assert "1 reintento(s) de firma" in caplog.text  # al cerrar
+    assert "1 reintento(s) del PIN y 0 por pérdida del contenedor de la llave" in caplog.text  # al cerrar
+    assert sesion.reintentos_contenedor == 0
     assert PIN not in caplog.text
 
 
@@ -444,8 +446,10 @@ def test_el_tope_de_reintentos_del_pin_por_sesion_se_respeta(monkeypatch, materi
     assert error.value.codigo == WRONG_CHV
     assert error.value.pin_aceptado_antes == 1 + tope and not error.value.pin_reintentado
     assert sesion.reintentos_pin == tope and len(cng.pausas) == tope
+    assert sesion.reintentos_contenedor == 0
     assert [c[0] for c in cng.llamadas].count("pin") == 1 + 2 * tope + 1
-    assert "tope" in caplog.text
+    assert f"(reintento {tope} de {tope})" in caplog.text
+    assert f"tope de {tope} reintento(s) del PIN" in caplog.text
 
 
 def test_rechazo_en_la_primera_firma_no_se_reintenta_ni_cuenta_como_aceptado(monkeypatch, material_prueba):
@@ -500,16 +504,17 @@ def test_contenedor_perdido_tras_firmas_aceptadas_se_reintenta_una_vez(monkeypat
         assert sesion._pin is not None
     assert len(abiertas) == 2
     assert cng.pausas == [dnie_cng.PAUSA_REINTENTO_PIN]
-    assert (sesion.firmas, sesion.fallidas, sesion.reintentos_pin) == (4, 0, 1)
+    assert (sesion.firmas, sesion.fallidas, sesion.reintentos_pin, sesion.reintentos_contenedor) == (4, 0, 0, 1)
     # el reintento vuelve a asignar el PIN y firma el mismo resumen con la llave nueva
     assert [r[0] for r in cng.resumenes] == [1, 2, 3, 3, 4]
     assert [c[0] for c in cng.llamadas].count("pin") == 5
     assert [h for (op, h, _) in cng.llamadas if op in ("pin", "firma")][-4:] == [202, 202, 202, 202]
     assert cng.consultas_lectores == 1
     assert "perdió el contenedor de la llave (0x80100030) en la firma n.º 3" in caplog.text
-    assert "se reintenta una vez" in caplog.text and "firma n.º 3 completada" in caplog.text
-    assert "rechazó el PIN" not in caplog.text
-    assert "1 reintento(s) de firma" in caplog.text  # al cerrar
+    assert "se reintenta una vez (reintento 1 del contenedor)" in caplog.text
+    assert "firma n.º 3 completada" in caplog.text
+    assert "rechazó el PIN" not in caplog.text and " de 3)" not in caplog.text
+    assert "0 reintento(s) del PIN y 1 por pérdida del contenedor de la llave" in caplog.text  # al cerrar
     assert PIN not in caplog.text
 
 
@@ -523,7 +528,7 @@ def test_contenedor_perdido_en_la_primera_firma_no_se_reintenta(monkeypatch, mat
         assert error.value.codigo == NO_KEY_CONTAINER
         # no es un rechazo del PIN: la sesión no se detiene
         assert firmante._firmar_resumen(b"\x02" * 32, "sha256") == b"FIRM"
-    assert cng.pausas == [] and sesion.reintentos_pin == 0
+    assert cng.pausas == [] and sesion.reintentos_pin == sesion.reintentos_contenedor == 0
     assert [c[0] for c in cng.llamadas].count("firma") == 2
     assert "no se reintenta" in caplog.text
 
@@ -543,7 +548,7 @@ def test_contenedor_perdido_otra_vez_en_el_reintento_lanza_el_error_original(mon
         assert sesion._error_pin is None and sesion._pin is not None
         assert firmante._firmar_resumen(b"\x04" * 32, "sha256") == b"FIRM"
     assert cng.pausas == [dnie_cng.PAUSA_REINTENTO_PIN]
-    assert (sesion.firmas, sesion.fallidas, sesion.reintentos_pin) == (3, 1, 1)
+    assert (sesion.firmas, sesion.fallidas, sesion.reintentos_pin, sesion.reintentos_contenedor) == (3, 1, 0, 1)
     assert "firma n.º 3 falló" in caplog.text
     assert PIN not in caplog.text and PIN not in str(error.value)
 
@@ -576,36 +581,72 @@ def test_dos_reintentos_seguidos_sin_firma_aceptada_no_se_permiten(monkeypatch, 
             with pytest.raises(dnie_cng.ErrorCNG) as error:
                 firmante._firmar_resumen(bytes([numero]) * 32, "sha256")
             assert error.value.codigo == NO_KEY_CONTAINER
-    assert cng.pausas == [dnie_cng.PAUSA_REINTENTO_PIN] and sesion.reintentos_pin == 1
+    assert cng.pausas == [dnie_cng.PAUSA_REINTENTO_PIN] and sesion.reintentos_contenedor == 1
     assert [c[0] for c in cng.llamadas].count("firma") == 4  # 1 + (falla + reintento) + falla sin reintento
     assert "no hubo una firma aceptada desde el reintento anterior" in caplog.text
 
 
-def test_reintentos_del_pin_y_del_contenedor_comparten_el_tope(monkeypatch, material_prueba, caplog):
+def test_pin_rechazado_justo_despues_de_un_reintento_del_contenedor_fallido_no_se_reintenta(
+    monkeypatch, material_prueba, caplog
+):
+    # la regla «nunca dos reintentos sin una firma aceptada en medio» vale entre ambos tipos,
+    # aunque al PIN todavía le quede todo su tope
+    caplog.set_level(logging.DEBUG)
+    cng = _NcryptFalso(
+        monkeypatch, respuestas=[0, NO_KEY_CONTAINER, NO_KEY_CONTAINER], respuestas_pin=[0, 0, 0, WRONG_CHV]
+    )
+    sesion = _sesion(material_prueba, PIN)
+    with sesion as firmante:
+        _firmar_n(firmante, 1)
+        with pytest.raises(dnie_cng.ErrorCNG) as perdido:
+            firmante._firmar_resumen(b"\x02" * 32, "sha256")
+        assert perdido.value.codigo == NO_KEY_CONTAINER
+        with pytest.raises(dnie_cng.ErrorCNG) as rechazo:
+            firmante._firmar_resumen(b"\x03" * 32, "sha256")
+    assert rechazo.value.codigo == WRONG_CHV and not rechazo.value.pin_reintentado
+    assert (sesion.reintentos_pin, sesion.reintentos_contenedor) == (0, 1)
+    assert cng.pausas == [dnie_cng.PAUSA_REINTENTO_PIN]
+    assert [c[0] for c in cng.llamadas].count("pin") == 4  # sin un segundo intento del PIN
+    assert sesion._pin is None
+    assert "no hubo una firma aceptada desde el reintento anterior" in caplog.text
+
+
+def test_la_perdida_del_contenedor_no_tiene_tope_por_sesion(monkeypatch, material_prueba, caplog):
+    # cada pérdida, separada de la anterior por una firma aceptada, se reintenta: más que el tope del PIN
+    caplog.set_level(logging.DEBUG)
+    perdidas = dnie_cng.MAX_REINTENTOS_PIN + 2
+    cng = _NcryptFalso(monkeypatch, respuestas=[0] + [NO_KEY_CONTAINER, 0] * perdidas + [0])
+    sesion = _sesion(material_prueba, PIN)
+    with sesion as firmante:
+        assert _firmar_n(firmante, perdidas + 2) == [b"FIRM"] * (perdidas + 2)
+    assert (sesion.firmas, sesion.fallidas) == (perdidas + 2, 0)
+    assert (sesion.reintentos_pin, sesion.reintentos_contenedor) == (0, perdidas)
+    assert len(cng.pausas) == perdidas
+    assert f"(reintento {perdidas} del contenedor)" in caplog.text
+    assert "tope" not in caplog.text and " de 3)" not in caplog.text
+    assert f"0 reintento(s) del PIN y {perdidas} por pérdida del contenedor de la llave" in caplog.text
+
+
+def test_el_tope_del_pin_no_frena_los_reintentos_del_contenedor(monkeypatch, material_prueba, caplog):
+    # firma 1 aceptada; el PIN se rechaza y se recupera hasta agotar su tope; después el contenedor
+    # se pierde dos veces y se recupera igual; un nuevo rechazo del PIN ya no se reintenta
     caplog.set_level(logging.DEBUG)
     tope = dnie_cng.MAX_REINTENTOS_PIN
-    # firma 1 aceptada; luego se alternan un PIN rechazado y un contenedor perdido, cada uno
-    # reintentado con éxito, hasta agotar el tope; el siguiente contenedor perdido ya no se reintenta
-    pines, firmas = [0], [0]
-    for i in range(tope):
-        if i % 2 == 0:
-            pines += [WRONG_CHV, 0]
-            firmas += [0]
-        else:
-            pines += [0, 0]
-            firmas += [NO_KEY_CONTAINER, 0]
-    pines += [0]
-    firmas += [NO_KEY_CONTAINER]
+    pines = [0] + [WRONG_CHV, 0] * tope + [0, 0] * 2 + [WRONG_CHV]
+    firmas = [0] + [0] * tope + [NO_KEY_CONTAINER, 0] * 2
     cng = _NcryptFalso(monkeypatch, respuestas=firmas, respuestas_pin=pines)
     sesion = _sesion(material_prueba, PIN)
     with sesion as firmante:
-        assert _firmar_n(firmante, 1 + tope) == [b"FIRM"] * (1 + tope)
+        assert _firmar_n(firmante, 1 + tope + 2) == [b"FIRM"] * (1 + tope + 2)
         with pytest.raises(dnie_cng.ErrorCNG) as error:
             firmante._firmar_resumen(b"\xff" * 32, "sha256")
-    assert error.value.codigo == NO_KEY_CONTAINER
-    assert sesion.reintentos_pin == tope and len(cng.pausas) == tope
-    assert "rechazó el PIN" in caplog.text and "perdió el contenedor de la llave" in caplog.text
-    assert "tope" in caplog.text
+    assert error.value.codigo == WRONG_CHV and not error.value.pin_reintentado
+    assert error.value.pin_aceptado_antes == 1 + tope + 2
+    assert (sesion.reintentos_pin, sesion.reintentos_contenedor) == (tope, 2)
+    assert len(cng.pausas) == tope + 2
+    assert "(reintento 2 del contenedor)" in caplog.text
+    assert f"tope de {tope} reintento(s) del PIN" in caplog.text
+    assert f"{tope} reintento(s) del PIN y 2 por pérdida del contenedor de la llave" in caplog.text
 
 
 @pytest.mark.parametrize("modo", ["sin_pin", "cuadro_de_windows"])
@@ -621,7 +662,7 @@ def test_contenedor_perdido_con_el_pin_de_windows_no_se_reintenta(monkeypatch, m
         with pytest.raises(dnie_cng.ErrorCNG) as error:
             firmante._firmar_resumen(b"\x03" * 32, "sha256")
     assert error.value.codigo == NO_KEY_CONTAINER
-    assert cng.pausas == [] and sesion.reintentos_pin == 0
+    assert cng.pausas == [] and sesion.reintentos_pin == sesion.reintentos_contenedor == 0
 
 
 def test_error_cng_sin_datos_del_pin_por_omision():
