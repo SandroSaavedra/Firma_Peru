@@ -4,7 +4,7 @@
 
 | Dato | Valor |
 | --- | --- |
-| Versión de la aplicación | 1.4.0 |
+| Versión de la aplicación | 1.4.1 |
 | Edición del manual | 2.5 |
 | Fecha | 4 de diciembre de 2026 |
 | Actualiza | Edición 2.4 de este manual |
@@ -53,7 +53,7 @@ Firma Perú es una aplicación de escritorio para Windows que:
 
 Puede abrir y firmar PDF sin conexión a internet porque el visor va incluido.
 
-Este manual cubre la versión **1.4.0**. Abarca desde la instalación hasta la firma del primer y del segundo profesional, y la comprobación del resultado.
+Este manual cubre la versión **1.4.1**. Abarca desde la instalación hasta la firma del primer y del segundo profesional, y la comprobación del resultado.
 
 > **Cambios importantes respecto al manual v1.0**
 >
@@ -71,7 +71,7 @@ Este manual cubre la versión **1.4.0**. Abarca desde la instalación hasta la f
 - Un lector de tarjetas inteligentes compatible.
 - Para la instalación descrita en este manual, los dos componentes suministrados para el DNIe: `RENIEC-DNIe` e `idplug-classic-4.6.1-Peru-es-64bits` (IDPlug, controlador para DNIe V3 en Windows de 64 bits). Otros modelos de DNIe pueden requerir controladores distintos.
 - Un DNIe con el certificado de firma vigente y su PIN de firma digital.
-- El instalador `FirmaPeru-Setup-1.4.0.exe`.
+- El instalador `FirmaPeru-Setup-1.4.1.exe`.
 - Los documentos PDF en su versión definitiva.
 
 > **Importante:** Firma Perú se instala sin permisos de administrador. La instalación de los componentes del DNIe puede requerirlos, según la configuración del equipo. Que el lector, los controladores y el certificado funcionen depende de cada equipo.
@@ -93,7 +93,7 @@ La numeración `4.6.1` identifica el paquete suministrado para esta instalación
 
 ### 3.2 Instalar Firma Perú
 
-1. **Descargar el instalador.** Abra la página de publicaciones del proyecto: <https://github.com/SandroSaavedra/Firma_Peru/releases>. En la versión 1.4.0, dentro de **Assets**, descargue `FirmaPeru-Setup-1.4.0.exe`. No descargue los archivos de código fuente.
+1. **Descargar el instalador.** Abra la página de publicaciones del proyecto: <https://github.com/SandroSaavedra/Firma_Peru/releases>. En la versión 1.4.1, dentro de **Assets**, descargue `FirmaPeru-Setup-1.4.1.exe`. No descargue los archivos de código fuente.
 2. **Ejecutar el archivo.** Haga doble clic en el archivo descargado.
 3. **Aviso de seguridad de Windows.** El instalador no está firmado digitalmente. Por eso Windows SmartScreen puede mostrar «Windows protegió su PC». Antes de continuar, confirme que descargó el archivo de la publicación oficial indicada y siga las políticas de seguridad de su organización. Si el origen es confiable y está autorizado a instalarlo, pulse **Más información** y luego **Ejecutar de todas formas**.
 4. **Configurar tareas adicionales.** Si lo desea, marque **Crear un acceso directo en el escritorio**. Luego pulse **Siguiente**.
@@ -109,7 +109,7 @@ Qué hace el instalador:
 **Instalación silenciosa** (para el área de soporte):
 
 ```powershell
-.\FirmaPeru-Setup-1.4.0.exe /VERYSILENT /SUPPRESSMSGBOXES
+.\FirmaPeru-Setup-1.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES
 ```
 
 **Desinstalar:** vaya a **Configuración > Aplicaciones > Aplicaciones instaladas > Firma Perú > Desinstalar**. La configuración en `%APPDATA%\FirmadorDNIe` se conserva.
@@ -358,7 +358,7 @@ El archivo recibido no se modifica: la segunda firma siempre genera un archivo n
 | Caso | Qué hace la aplicación | Qué hacer |
 | --- | --- | --- |
 | PDF ya firmado con **más de 75 páginas** | Si lo abre solo, avisa antes de pedir el PIN: «Este PDF ya tiene firmas y más de 75 hojas: no se puede dividir sin invalidarlas. Pida al primer firmante el expediente dividido en partes.». En un lote, ese documento queda con **Error** después de pedir el PIN. | Pida al primer profesional las partes de 75 páginas y fírmelas de a una. |
-| Documento firmado **«en todas las páginas» con una versión anterior** de la aplicación | Agregar una firma puede afectar la firma anterior. | No le agregue firmas. El primer profesional debe volver a firmar el PDF original con la versión 1.4.0. |
+| Documento firmado **«en todas las páginas» con una versión anterior** de la aplicación | Agregar una firma puede afectar la firma anterior. | No le agregue firmas. El primer profesional debe volver a firmar el PDF original con la versión 1.4.1. |
 | Documento **certificado** que no permite cambios | No lo firma. | Consulte con quien certificó el documento. Si la certificación permite cambios, el sello va solo en el campo de la nueva firma. |
 
 ---
@@ -414,7 +414,7 @@ La aplicación guarda un registro en:
 
 ## 15. Referencia
 
-- **Descarga:** <https://github.com/SandroSaavedra/Firma_Peru/releases> (`FirmaPeru-Setup-1.4.0.exe`).
+- **Descarga:** <https://github.com/SandroSaavedra/Firma_Peru/releases> (`FirmaPeru-Setup-1.4.1.exe`).
 - **Versión instalada:** se consulta con el botón **ⓘ** de la aplicación.
 - **Configuración del usuario:** `%APPDATA%\FirmadorDNIe`.
 - **Registro de diagnóstico:** `%LOCALAPPDATA%\FirmadorDNIe\registros\firmador.log`.
