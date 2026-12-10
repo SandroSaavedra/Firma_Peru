@@ -23,7 +23,7 @@ Root cause (reproduced without a card, scratch scripts in the session scratchpad
 - Code comments in the project's Spanish convention.
 
 ## Tasks
-- [ ] T1 Patch the name serializer, with RED and GREEN regression tests. Route: delegated writer (preparation reading of the signing test fakes, 2 files).
+- [x] T1 Patch the name serializer, with RED and GREEN regression tests. Route: delegated writer (preparation reading of the signing test fakes, 2 files).
 
 ## Acceptance criteria
 - Signing part 4 (pages 226-300) of the client document finishes all 75 pages. Validated in scratch with the patch: 75/75 signatures, all valid.
@@ -38,3 +38,4 @@ Root cause (reproduced without a card, scratch scripts in the session scratchpad
 
 ## Progress
 - Created 2026-12-10.
+- T1 (2026-12-10, delegated writer): `_escribir_nombre_pdf` replaces `generic.NameObject.write_to_stream` at import in `firma_pdf.py`; `tests/test_nombres_pdf.py` (10 tests: serializer cases, round trip, and cada_pagina/ultima/todas signing of a pypdf-built PDF with `/A\x02`). RED: 6 failed, 4 passed (the failures are the client's PdfReadError); GREEN: 525 passed. Parent check on the real document: part 4 (pages 226-300) of NE-AMA-04 signed through repo code with a test signer -> OK, 75 signatures. Real-card run on the full 495 pages pending.

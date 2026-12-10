@@ -110,6 +110,7 @@ from pyhanko.pdf_utils.font import FontEngineFactory, SimpleFontEngineFactory
 from pyhanko.pdf_utils.generic import pdf_name
 from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
 from pyhanko.pdf_utils.layout import AxisAlignment, BoxConstraints, InnerScaling, Margins, SimpleBoxLayoutRule
+from pyhanko.pdf_utils.misc import PdfWriteError
 from pyhanko.pdf_utils.reader import PdfFileReader
 from pyhanko.pdf_utils.rw_common import find_inherited_value_in_tree
 from pyhanko.pdf_utils.text import TextBoxStyle
@@ -119,7 +120,31 @@ from pyhanko.sign.signers.pdf_cms import PdfCMSSignedAttributes
 from pyhanko.sign.validation.pdf_embedded import read_certification_data
 from pyhanko.stamp import TextStampStyle
 
-logger = logging.getLogger("firmador")
+
+def _escribir_nombre_pdf(self, stream, handler=None, container_ref=None):
+    """
+    Reemplazo de `generic.NameObject.write_to_stream` de pyHanko 0.38.1, que
+    escapa los bytes con `#{b:X}` sin rellenar: 0x02 sale como `#2` en lugar de
+    `#02` (ISO 32000 7.3.5) y el PDF escrito ya no se puede leer. Caso real:
+    EXPEDIENTE NE-AMA-04, la página 288 tiene una clave con los bytes
+    `D0 20 73 02`; al firmarla, toda búsqueda de página posterior fallaba.
+    Misma lógica que el original, siempre con dos dígitos. Revisar al
+    actualizar pyHanko (las pruebas de `tests/test_nombres_pdf.py` lo vigilan).
+    """
+    datos = self.encode("utf8")
+    if not datos.startswith(b"/"):
+        raise PdfWriteError(f"Could not serialise name object {self!r}, must start with /")
+    stream.write(b"/")
+    for c in datos[1:]:
+        if c == 0x23 or not (0x21 <= c <= 0x7E) or not generic.is_regular_character(c):
+            stream.write(b"#%02X" % c)
+        else:
+            stream.write(bytes((c,)))
+
+
+generic.NameObject.write_to_stream = _escribir_nombre_pdf
+
+logger =logging.getLogger("firmador")
 # fontTools avisa de cada tabla que no sabe reducir al incrustar la fuente; no aporta nada al usuario.
 logging.getLogger("fontTools.subset").setLevel(logging.ERROR)
 
