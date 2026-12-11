@@ -494,3 +494,51 @@ def test_cajas_heredadas_y_origen_distinto_de_cero_se_conservan_en_las_partes(tm
             esperado = firma_pdf.rect_sello(propias.get(original, posicion), vistas[original], "firma", rotacion=rotaciones[original])
             assert _rect(campo) == pytest.approx(esperado, abs=0.01), (ruta, local)
             assert _dentro(_rect(campo), vista), (ruta, local)
+
+
+def _pdf_con_jbig2(paginas: int) -> bytes:
+    """PDF cuyas páginas usan una imagen JBIG2 (como los escaneos de un expediente)."""
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+
+    escritor = PdfWriter()
+    for _ in range(paginas):
+        pagina = escritor.add_blank_page(width=200, height=200)
+        imagen = DecodedStreamObject()
+        imagen.set_data(b"\x00\x00\x00\x01JBIG2-no-decodificable")
+        imagen.update({
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Image"),
+            NameObject("/Width"): NumberObject(8),
+            NameObject("/Height"): NumberObject(8),
+            NameObject("/BitsPerComponent"): NumberObject(1),
+            NameObject("/ColorSpace"): NameObject("/DeviceGray"),
+            NameObject("/Filter"): NameObject("/JBIG2Decode"),
+        })
+        pagina[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/XObject"): DictionaryObject({NameObject("/Im0"): escritor._add_object(imagen)}),
+        })
+    flujo = io.BytesIO()
+    escritor.write(flujo)
+    return flujo.getvalue()
+
+
+def test_extraer_paginas_con_imagenes_jbig2_no_las_decodifica(monkeypatch):
+    """Sin el binario jbig2dec, dividir en partes no debe decodificar las imágenes JBIG2."""
+    from pypdf import PdfReader
+    from pypdf.errors import DependencyError
+    from pypdf.filters import JBIG2Decode
+
+    def _sin_jbig2dec(*_args, **_kwargs):
+        raise DependencyError("jbig2dec binary is not available.")
+
+    monkeypatch.setattr(JBIG2Decode, "decode", staticmethod(_sin_jbig2dec))
+    lector = PdfReader(io.BytesIO(_pdf_con_jbig2(3)))
+
+    parte = PdfReader(io.BytesIO(firma_pdf._extraer_paginas(lector, 0, 3)))
+
+    assert len(parte.pages) == 3
+    imagenes = {pagina["/Resources"]["/XObject"].raw_get("/Im0").idnum for pagina in parte.pages}
+    assert len(imagenes) == 1  # las imágenes iguales se guardan una vez
+    imagen = parte.pages[0]["/Resources"]["/XObject"]["/Im0"]
+    assert imagen._data == b"\x00\x00\x00\x01JBIG2-no-decodificable"

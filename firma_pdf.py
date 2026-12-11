@@ -94,8 +94,10 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import weakref
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
@@ -103,7 +105,7 @@ from pathlib import Path
 from typing import Callable, Literal
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, NameObject
+from pypdf.generic import ArrayObject, DictionaryObject, EncodedStreamObject, NameObject
 from pyhanko.pdf_utils import generic
 from pyhanko.pdf_utils.content import AppearanceContent, RawContent
 from pyhanko.pdf_utils.font import FontEngineFactory, SimpleFontEngineFactory
@@ -1223,6 +1225,33 @@ def nombres_de_partes(salida, partes: int) -> tuple[Path, list[str]]:
     return carpeta, [f"{raiz}_parte{n:0{ancho}d}de{partes:0{ancho}d}{sufijo}.pdf" for n in range(1, partes + 1)]
 
 
+_HASH_FLUJOS_CODIFICADOS = threading.Lock()
+
+
+@contextmanager
+def _comparar_flujos_sin_decodificar():
+    """
+    Mientras dura, pypdf compara los flujos por sus bytes CODIFICADOS.
+
+    `compress_identical_objects` decodifica cada flujo para compararlo; las
+    imágenes JBIG2 de los escaneos exigen el programa externo jbig2dec, que no
+    se instala, y la división en partes fallaba. Dos flujos con el mismo
+    diccionario (filtro y parámetros incluidos) y los mismos bytes codificados
+    son idénticos, así que la comparación sigue siendo correcta (y más rápida).
+    """
+    original = EncodedStreamObject.hash_value_data
+
+    def _por_bytes_codificados(flujo: EncodedStreamObject) -> bytes:
+        return DictionaryObject.hash_value_data(flujo) + flujo._data
+
+    with _HASH_FLUJOS_CODIFICADOS:
+        EncodedStreamObject.hash_value_data = _por_bytes_codificados
+        try:
+            yield
+        finally:
+            EncodedStreamObject.hash_value_data = original
+
+
 def _extraer_paginas(lector: PdfReader, inicio: int, fin: int) -> bytes:
     """
     PDF nuevo con las páginas [inicio, fin) del original; los objetos repetidos
@@ -1238,7 +1267,8 @@ def _extraer_paginas(lector: PdfReader, inicio: int, fin: int) -> bytes:
     escritor = PdfWriter()
     for indice in range(inicio, fin):
         escritor.add_page(lector.pages[indice])
-    escritor.compress_identical_objects()
+    with _comparar_flujos_sin_decodificar():
+        escritor.compress_identical_objects()
     for pagina in escritor.pages:
         if "/Annots" in pagina:
             pagina[NameObject("/Annots")] = ArrayObject(pagina["/Annots"] or [])
